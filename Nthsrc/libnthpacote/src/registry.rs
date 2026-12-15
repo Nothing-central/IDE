@@ -16,6 +16,8 @@
 
 use crate::fetcher::{Fetcher, Manifest};
 use crate::{PacoteError, Result};
+use libnthcacache::get::GetOpts;
+use libnthcacache::put::PutOpts;
 use libnthfetch::{reg_fetch, FetchError, FetchOpts};
 use libnthpackagejson::{NormalizeOpts, PackageJson, NORMALIZE_STEPS};
 use libnthpickmanifest::{pick_manifest, PickOpts};
@@ -106,6 +108,33 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
         }
     }
 
+    // Persistent packument cache in the npm cache directory, so a second
+    // install does not download the same packument again.
+    let disk_key = format!("pacote:packument:{key}");
+    if !fetcher.opts.prefer_online {
+        if let Ok(entry) = libnthcacache::get::get(
+            &fetcher.opts.cache,
+            &disk_key,
+            &GetOpts::default(),
+        ) {
+            if let Ok(doc) = serde_json::from_slice::<Value>(&entry.data) {
+                fetcher.packument_cache.insert(key.clone(), doc.clone());
+                if let Some(shared) = &fetcher.opts.packument_cache {
+                    if let Ok(mut cache) = shared.lock() {
+                        cache.insert(key, doc.clone());
+                    }
+                }
+                return Ok(doc);
+            }
+        }
+    }
+    if fetcher.opts.offline {
+        return Err(PacoteError::Cache(libnthcacache::Error::not_found(
+            &fetcher.opts.cache,
+            &disk_key,
+        )));
+    }
+
     let url = packument_url(fetcher);
     let opts = FetchOpts {
         headers: headers(fetcher),
@@ -133,6 +162,16 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
     if let Some(shared) = &fetcher.opts.packument_cache {
         if let Ok(mut cache) = shared.lock() {
             cache.insert(key, doc.clone());
+        }
+    }
+    if !fetcher.opts.offline {
+        if let Ok(bytes) = serde_json::to_vec(&doc) {
+            let _ = libnthcacache::put::put(
+                &fetcher.opts.cache,
+                &disk_key,
+                &bytes,
+                &PutOpts::default(),
+            );
         }
     }
     Ok(doc)
@@ -202,6 +241,24 @@ fn verify_manifest_identity(
     Ok(())
 }
 
+fn manifest_cache_key(fetcher: &Fetcher) -> Option<String> {
+    if fetcher.opts.before.is_some()
+        || fetcher.opts.verify_signatures
+        || fetcher.opts.verify_attestations
+    {
+        return None;
+    }
+    let raw_spec = fetcher.spec.raw_spec.as_deref().unwrap_or("");
+    Some(format!(
+        "pacote:manifest:{}:{}:{}|{}|{}",
+        if fetcher.opts.full_metadata { "full" } else { "corgi" },
+        packument_url(fetcher),
+        raw_spec,
+        fetcher.opts.default_tag,
+        fetcher.from,
+    ))
+}
+
 pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
     if let Some(pkg) = &fetcher.package {
         return Ok(pkg.clone());
@@ -210,6 +267,25 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
     // Signatures need the publish time, which the corgi document omits.
     if fetcher.opts.verify_signatures {
         fetcher.opts.full_metadata = true;
+    }
+
+    // Cache the selected, normalized manifest separately from the packument.
+    // A warm install then avoids parsing every huge packument again.
+    let manifest_key = manifest_cache_key(fetcher);
+    if let Some(key) = &manifest_key {
+        if !fetcher.opts.prefer_online {
+            if let Ok(entry) =
+                libnthcacache::get::get(&fetcher.opts.cache, key, &GetOpts::default())
+            {
+                if let Ok(mani) = serde_json::from_slice::<Manifest>(&entry.data) {
+                    if let Some(resolved) = mani.get("_resolved").and_then(Value::as_str) {
+                        fetcher.resolved = Some(resolved.to_string());
+                    }
+                    fetcher.package = Some(mani.clone());
+                    return Ok(mani);
+                }
+            }
+        }
     }
 
     let packument = packument(fetcher).await?;
@@ -251,6 +327,55 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
         .content()
         .cloned()
         .ok_or_else(|| PacoteError::Package("no package.json content".to_string()))?;
+
+    // Corgi packuments omit `libc`. Platform-specific packages need it for
+    // the install check and the lockfile; fetch the small version document
+    // instead of the whole full packument.
+    if (mani.contains_key("os") || mani.contains_key("cpu")) && !mani.contains_key("libc") {
+        let url = format!("{}/{}", packument_url(fetcher), picked_version);
+        let version_key = format!("pacote:version:{url}");
+        let mut doc: Option<Value> = None;
+        if !fetcher.opts.prefer_online {
+            if let Ok(entry) = libnthcacache::get::get(
+                &fetcher.opts.cache,
+                &version_key,
+                &GetOpts::default(),
+            ) {
+                doc = serde_json::from_slice::<Value>(&entry.data).ok();
+            }
+        }
+        if doc.is_none() && !fetcher.opts.offline {
+            let mut hdr = headers(fetcher);
+            hdr.retain(|(k, _)| k != "accept");
+            hdr.push(("accept".to_string(), FULL_DOC.to_string()));
+            let opts = FetchOpts {
+                headers: hdr,
+                timeout: Some(fetcher.opts.timeout),
+                ..fetcher.opts.fetch.clone()
+            };
+            let res = reg_fetch(&url, &opts).await?;
+            let value: Value =
+                serde_json::from_slice(&res.body).map_err(|e| PacoteError::Json(e.to_string()))?;
+            if !fetcher.opts.offline {
+                if let Ok(bytes) = serde_json::to_vec(&value) {
+                    let _ = libnthcacache::put::put(
+                        &fetcher.opts.cache,
+                        &version_key,
+                        &bytes,
+                        &PutOpts::default(),
+                    );
+                }
+            }
+            doc = Some(value);
+        }
+        if let Some(Value::Object(meta)) = doc {
+            for field in ["os", "cpu", "libc"] {
+                if let Some(value) = meta.get(field) {
+                    mani.insert(field.to_string(), value.clone());
+                }
+            }
+        }
+    }
 
     // `_time` comes from the full packument.
     if let Some(time) = packument_map
@@ -308,6 +433,19 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
         mani.insert("_id".to_string(), Value::String(picked_id));
     }
     let _ = MISSING_TIME_CUTOFF;
+
+    if let Some(key) = &manifest_key {
+        if !fetcher.opts.offline {
+            if let Ok(bytes) = serde_json::to_vec(&mani) {
+                let _ = libnthcacache::put::put(
+                    &fetcher.opts.cache,
+                    key,
+                    &bytes,
+                    &PutOpts::default(),
+                );
+            }
+        }
+    }
 
     fetcher.package = Some(mani.clone());
     Ok(mani)

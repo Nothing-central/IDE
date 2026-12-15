@@ -10,8 +10,6 @@ mod write_json;
 use crate::read_json::{read_json, PackageJson};
 use crate::version::{version, VersionArgs, VersionError};
 use libnthgit::spawn::SpawnOpts;
-use libnthgit::which::GitOverride;
-use std::path::PathBuf;
 
 pub struct VersionOpts {
     pub path: Option<String>,

@@ -9,6 +9,7 @@ pub struct PackageJson {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum ReadJsonError {
     Io(std::io::Error),
     Parse(serde_json::Error),

@@ -262,6 +262,7 @@ fn validate_url(data: &mut Map, key: &str, value: &Value) -> bool {
 }
 
 /// `validateStream` — see the module flag.
+#[allow(dead_code)]
 fn validate_stream(_data: &mut Map, _key: &str, _value: &Value) -> bool {
     false
 }
@@ -285,7 +286,7 @@ pub fn validate(data: &mut Map, key: &str, value: &Value, types: &[ConfigType]) 
             return true;
         }
     }
-    data.remove(key);
+    data.shift_remove(key);
     false
 }
 

@@ -482,7 +482,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.path().join("README.md"), "# Hi\n\nSome text.\n").unwrap();
-        let mut pkg = PackageJson::prepare_file(dir.path(), NormalizeOpts::default()).unwrap();
+        let pkg = PackageJson::prepare_file(dir.path(), NormalizeOpts::default()).unwrap();
         let content = pkg.content().unwrap();
         assert_eq!(content["readme"], "# Hi\n\nSome text.\n");
         assert_eq!(content["readmeFilename"], "README.md");

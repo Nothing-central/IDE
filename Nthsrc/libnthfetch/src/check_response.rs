@@ -91,15 +91,20 @@ fn log_request(method: &str, res: &RegistryResponse, start_time: Instant) {
     };
     let url_str = clean_url(&res.url);
 
-    // If make-fetch-happen reports a cache hit, then there was no fetch
+    // If make-fetch-happen reports a cache hit, then there was no fetch.
+    // These lines are only shown at `--loglevel http` or above.
     if cache_status == Some("hit") {
-        eprintln!("http cache {url_str} {elapsed_ms}ms{attempt_str}{cache_str}");
+        libnthproclog::log::http(vec![
+            "cache".to_string(),
+            format!("{url_str} {elapsed_ms}ms{attempt_str}{cache_str}"),
+        ]);
     } else {
-        eprintln!(
-            "http fetch {} {} {url_str} {elapsed_ms}ms{attempt_str}{cache_str}",
+        libnthproclog::log::http(vec![
+            "fetch".to_string(),
             method.to_uppercase(),
-            res.status
-        );
+            res.status.to_string(),
+            format!("{url_str} {elapsed_ms}ms{attempt_str}{cache_str}"),
+        ]);
     }
 }
 

@@ -70,6 +70,19 @@ pub fn can_place_dep(
         };
     }
 
+    // When the requester itself already has a different version and this is
+    // the deepest target, replace it (npm's canPlaceDep `REPLACE` branch).
+    // Any dependents whose edges become invalid are resolved again and get
+    // the other version nested under them.
+    if !candidate_satisfies_edge(tree, current, edge_id)
+        && !edge.edge_type.is_peer()
+        && target_id == edge.from
+        && target_id
+            == deepest_nesting_target(tree, edge.from, &edge.name).unwrap_or(target_id)
+    {
+        return PlacementState::Replace;
+    }
+
     let current_version = current.version();
     let new_version = candidate.version();
     let newer = current_version
@@ -158,6 +171,25 @@ fn dependency_set(tree: &Tree, start: NodeId) -> HashSet<NodeId> {
         }
     }
     set
+}
+
+fn deepest_nesting_target(tree: &Tree, start: NodeId, name: &str) -> Option<NodeId> {
+    let mut current = Some(start);
+    while let Some(id) = current {
+        let node = tree.node(id);
+        if id == tree.root || node.parent.is_none() || node.is_link {
+            return Some(id);
+        }
+        let is_peer = node
+            .edges_out
+            .get(name)
+            .is_some_and(|edge| tree.edge(*edge).edge_type.is_peer());
+        if !is_peer {
+            return Some(id);
+        }
+        current = node.parent.or(node.fs_parent);
+    }
+    None
 }
 
 fn resolve_from(tree: &Tree, start: NodeId, name: &str) -> Option<NodeId> {

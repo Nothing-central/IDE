@@ -147,7 +147,7 @@ pub async fn run_script_pkg(options: RunScriptPkgOptions) -> Result<ScriptOutput
         }
     }
 
-    let mut spawned = child.spawn().map_err(|e| e.to_string())?;
+    let spawned = child.spawn().map_err(|e| e.to_string())?;
 
     // register with signal_manager when stdio == inherit
     #[cfg(unix)]

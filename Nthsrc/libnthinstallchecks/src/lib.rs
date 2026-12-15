@@ -203,6 +203,48 @@ mod tests {
     }
 
     #[test]
+    fn platform_checks_with_fake_linux_darwin_win32_packages() {
+        let linux = manifest(json!({"name":"tool-linux","os":["linux"],"cpu":["x64"],"libc":["glibc"]}));
+        let darwin = manifest(json!({"name":"tool-darwin","os":["darwin"],"cpu":["arm64"]}));
+        let win32 = manifest(json!({"name":"tool-win32","os":["win32"],"cpu":["x64"]}));
+        let linux_env = PlatformEnv {
+            os: Some("linux".into()),
+            cpu: Some("x64".into()),
+            libc: Some("glibc".into()),
+        };
+        let darwin_env = PlatformEnv {
+            os: Some("darwin".into()),
+            cpu: Some("arm64".into()),
+            libc: None,
+        };
+        let win_env = PlatformEnv {
+            os: Some("win32".into()),
+            cpu: Some("x64".into()),
+            libc: None,
+        };
+
+        assert!(check_platform(&linux, false, &linux_env).is_ok());
+        assert_eq!(
+            check_platform(&darwin, false, &linux_env).unwrap_err().code,
+            "EBADPLATFORM"
+        );
+        assert_eq!(
+            check_platform(&win32, false, &linux_env).unwrap_err().code,
+            "EBADPLATFORM"
+        );
+        assert!(check_platform(&darwin, false, &darwin_env).is_ok());
+        assert_eq!(
+            check_platform(&linux, false, &darwin_env).unwrap_err().code,
+            "EBADPLATFORM"
+        );
+        assert!(check_platform(&win32, false, &win_env).is_ok());
+        assert_eq!(
+            check_platform(&linux, false, &win_env).unwrap_err().code,
+            "EBADPLATFORM"
+        );
+    }
+
+    #[test]
     fn dev_engines_reports_mismatch() {
         let wanted = json!({"runtime": {"name": "node", "version": ">=20"}});
         let current = json!({"runtime": {"name": "node", "version": "18.0.0"}});

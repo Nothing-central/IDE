@@ -12,20 +12,26 @@ use crate::load_actual::{load_actual, LoadActualError};
 use crate::load_virtual::{load_virtual, LoadVirtualError};
 use crate::place_dep::place_dep;
 use crate::reset_dep_flags::reset_dep_flags;
+use crate::edge::EdgeId;
+use crate::node::NodeId;
 use crate::tree::Tree;
+use futures_util::stream::{self, StreamExt};
+use libnthinstallchecks::{check_platform, PlatformEnv};
 use libnthpacote::fetcher::Opts as PacoteOpts;
 use libnthpacote::manifest;
 use libnthnpkgarg::{npa, SpecType};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum BuildIdealTreeError {
     Load(String),
     Fetch(String),
     Unmet { name: String, spec: String },
+    Platform(String),
     IterationLimit,
 }
 
@@ -34,6 +40,7 @@ impl fmt::Display for BuildIdealTreeError {
         match self {
             Self::Load(message) | Self::Fetch(message) => f.write_str(message),
             Self::Unmet { name, spec } => write!(f, "unable to resolve {name}@{spec}"),
+            Self::Platform(message) => f.write_str(message),
             Self::IterationLimit => f.write_str("dependency planning exceeded its iteration limit"),
         }
     }
@@ -65,6 +72,12 @@ pub async fn build_ideal_tree_with_options(
     options: &IdealTreeOptions,
 ) -> Result<Tree, BuildIdealTreeError> {
     let path = path.as_ref();
+    let mut pacote_options = pacote_options;
+    if pacote_options.packument_cache.is_none() {
+        pacote_options.packument_cache = Some(Arc::new(std::sync::Mutex::new(
+            std::collections::HashMap::new(),
+        )));
+    }
     let mut tree = match load_virtual(path).await {
         Ok(tree) => tree,
         Err(LoadVirtualError::NoLockfile) => load_actual(path)
@@ -87,10 +100,10 @@ pub async fn build_ideal_tree_with_options(
     let mut iterations = 0usize;
     loop {
         tree.resolve_all_edges();
-        let pending = tree
+        let pending: Vec<_> = tree
             .edges
             .iter()
-            .find(|edge| {
+            .filter(|edge| {
                 edge.active
                     && edge.error.is_some()
                     && !tree.node(edge.from).removed
@@ -100,30 +113,64 @@ pub async fn build_ideal_tree_with_options(
                         && edge.to.is_none())
                     && !attempted.contains(&(edge.from, edge.name.clone(), edge.spec.clone()))
             })
-            .cloned();
-        let Some(edge) = pending else { break };
-        iterations += 1;
+            .cloned()
+            .collect();
+        if pending.is_empty() {
+            break;
+        }
+        iterations += pending.len();
         if iterations > 10_000 {
             return Err(BuildIdealTreeError::IterationLimit);
         }
-        attempted.insert((edge.from, edge.name.clone(), edge.spec.clone()));
+        for edge in &pending {
+            attempted.insert((edge.from, edge.name.clone(), edge.spec.clone()));
+        }
 
-        let raw_spec = manifest_spec(&edge.name, &edge.spec);
-        let mut fetch_options = pacote_options.clone();
-        fetch_options.where_ = Some(tree.node(edge.from).path.clone());
-        let package = match manifest(&raw_spec, fetch_options).await {
-            Ok(package) => package,
-            Err(_error) if edge.edge_type.is_optional() => continue,
-            Err(error) => return Err(BuildIdealTreeError::Fetch(error.to_string())),
-        };
-        let package = normalize_manifest(package);
-        let (resolved, integrity) = package_meta(&package);
-        place_dep(&mut tree, edge.id, package, resolved, integrity, false, false).map_err(|_| {
-            BuildIdealTreeError::Unmet {
-                name: edge.name.clone(),
-                spec: edge.spec.clone(),
+        // Fetch all manifests in this wave concurrently, like npm's pacote
+        // worker pool (concurrency 15). Placement stays sequential.
+        let mut jobs = Vec::with_capacity(pending.len());
+        for edge in &pending {
+            let edge_id = edge.id;
+            let raw_spec = manifest_spec(&edge.name, &edge.spec);
+            let mut fetch_options = pacote_options.clone();
+            fetch_options.where_ = Some(tree.node(edge.from).path.clone());
+            jobs.push(async move {
+                let result = manifest(&raw_spec, fetch_options)
+                    .await
+                    .map(normalize_manifest)
+                    .map_err(|error| error.to_string());
+                (edge_id, result)
+            });
+        }
+        let results: Vec<(EdgeId, Result<Map<String, Value>, String>)> =
+            stream::iter(jobs).buffer_unordered(15).collect().await;
+        let mut results: HashMap<_, _> = results.into_iter().collect();
+
+        for edge in pending {
+            let Some(result) = results.remove(&edge.id) else {
+                continue;
+            };
+            // The edge may have been satisfied by an earlier placement in this
+            // same wave, or its requester may have been removed.
+            let current_edge = tree.edge(edge.id).clone();
+            if !current_edge.active
+                || current_edge.error.is_none()
+                || tree.node(current_edge.from).removed
+            {
+                continue;
             }
-        })?;
+            let package = match result {
+                Ok(package) => package,
+                Err(_error) if edge.edge_type.is_optional() => continue,
+                Err(error) => return Err(BuildIdealTreeError::Fetch(error)),
+            };
+            let (resolved, integrity) = package_meta(&package);
+            place_dep(&mut tree, edge.id, package, resolved, integrity, false, false)
+                .map_err(|_| BuildIdealTreeError::Unmet {
+                    name: edge.name.clone(),
+                    spec: edge.spec.clone(),
+                })?;
+        }
     }
 
     tree.resolve_all_edges();
@@ -149,7 +196,63 @@ pub async fn build_ideal_tree_with_options(
         tree.remove_node(node_id);
     }
     tree.resolve_all_edges();
+    check_platforms(&mut tree)?;
     Ok(tree)
+}
+
+/// `#checkEngineAndPlatform()` platform half: non-optional mismatches fail
+/// with `EBADPLATFORM`; optional mismatches stay in the tree as inert nodes,
+/// so they appear in the lockfile but are not installed.
+fn check_platforms(tree: &mut Tree) -> Result<(), BuildIdealTreeError> {
+    let environment = PlatformEnv::default();
+    let ids: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| !node.removed && node.id != tree.root && !node.inert)
+        .map(|node| node.id)
+        .collect();
+    for id in ids {
+        if tree.node(id).removed || tree.node(id).inert {
+            continue;
+        }
+        let node = tree.node(id);
+        let package = node.package.clone();
+        let optional = node.optional;
+        let package_id = node.package_id();
+        if let Err(error) = check_platform(&package, false, &environment) {
+            if optional {
+                mark_inert(tree, id);
+            } else {
+                return Err(BuildIdealTreeError::Platform(format!(
+                    "{}: Unsupported platform for {}: wanted {} current {}",
+                    error.code,
+                    package_id,
+                    error
+                        .required
+                        .as_ref()
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    error
+                        .current
+                        .as_ref()
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn mark_inert(tree: &mut Tree, id: NodeId) {
+    if tree.node(id).inert {
+        return;
+    }
+    tree.node_mut(id).inert = true;
+    let children: Vec<_> = tree.node(id).children.values().copied().collect();
+    for child in children {
+        mark_inert(tree, child);
+    }
 }
 
 /// `#add()` — resolve one user spec and add it to the root manifest.
@@ -174,7 +277,7 @@ async fn add_request(
     let mut name = alias_name.or_else(|| spec.name.clone());
     let mut fetch_options = pacote_options.clone();
     fetch_options.where_ = Some(root_path.clone());
-    if spec.type_ == Some(SpecType::Tag) || name.is_none() {
+    if name.is_none() {
         let package = manifest(raw, fetch_options.clone())
             .await
             .map_err(|error| BuildIdealTreeError::Fetch(error.to_string()))?;
@@ -336,7 +439,7 @@ fn manifest_spec(name: &str, spec: &str) -> String {
 /// writes the lockfile.
 fn package_meta(package: &Map<String, Value>) -> (Option<String>, Option<String>) {
     let dist = package.get("dist").and_then(Value::as_object);
-    let mut resolved = dist
+    let resolved = dist
         .and_then(|dist| dist.get("tarball"))
         .and_then(Value::as_str)
         .map(str::to_owned)

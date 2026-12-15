@@ -112,6 +112,25 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
 /// `--yes` skips the prompt, `--no` cancels, and a process without a terminal
 /// refuses instead of installing without an answer.
 fn confirm_install(packages: &[String], yes: Option<bool>) -> Result<(), NpmError> {
+    confirm_install_with(packages, yes, stdin_is_tty(), |prompt| {
+        use std::io::Write as _;
+        eprint!("{prompt}");
+        let _ = std::io::stderr().flush();
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        Ok(answer)
+    })
+}
+
+fn confirm_install_with<F>(
+    packages: &[String],
+    yes: Option<bool>,
+    is_tty: bool,
+    mut read_line: F,
+) -> Result<(), NpmError>
+where
+    F: FnMut(&str) -> std::io::Result<String>,
+{
     match yes {
         Some(true) => return Ok(()),
         Some(false) => {
@@ -123,7 +142,7 @@ fn confirm_install(packages: &[String], yes: Option<bool>) -> Result<(), NpmErro
         None => {}
     }
 
-    if !stdin_is_tty() {
+    if !is_tty {
         return Err(NpmError::general(format!(
             "The following package{} not installed: {}\nRe-run with --yes to install {}. nth cannot ask for confirmation because standard input is not a terminal.",
             if packages.len() == 1 { " is" } else { "s are" },
@@ -132,16 +151,11 @@ fn confirm_install(packages: &[String], yes: Option<bool>) -> Result<(), NpmErro
         )));
     }
 
-    use std::io::Write as _;
-    eprint!(
-        "Need to install the following packages:\n{}\nOk to proceed? ",
+    let prompt = format!(
+        "Need to install the following packages:\n{}\nOk to proceed? (y) ",
         packages.join("\n")
     );
-    let _ = std::io::stderr().flush();
-    let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|error| NpmError::general(error.to_string()))?;
+    let answer = read_line(&prompt).map_err(|error| NpmError::general(error.to_string()))?;
     let answer = answer.trim().to_lowercase();
     if answer.chars().next() != Some('y') {
         return Err(NpmError::general("canceled"));
@@ -262,7 +276,7 @@ fn find_any_bin(dir: &Path, name: &str) -> Option<PathBuf> {
 fn bin_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
     let mut candidates = vec![dir.join(name)];
     if cfg!(windows) {
-        for extension in ["cmd", "exe", "bat"] {
+        for extension in ["cmd", "exe", "bat", "ps1"] {
             candidates.push(dir.join(format!("{name}.{extension}")));
         }
     }
@@ -297,7 +311,18 @@ fn run_bin(
     dirs: &[PathBuf],
     cwd: &Path,
 ) -> Result<(), NpmError> {
-    let mut command = Command::new(bin);
+    let mut command = if cfg!(windows)
+        && bin
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        let mut command = Command::new("cmd");
+        command.arg("/C").arg(bin);
+        command
+    } else {
+        Command::new(bin)
+    };
     command.args(args).current_dir(cwd);
     command.env("PATH", path_value(dirs));
     finish(command)
@@ -336,4 +361,67 @@ fn finish(mut command: Command) -> Result<(), NpmError> {
     error.exit_code = Some(code);
     error.suppress_error = true;
     Err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm_install_with;
+
+    fn packages() -> Vec<String> {
+        vec!["cowsay@1.6.0".to_string()]
+    }
+
+    #[test]
+    fn yes_flag_skips_the_prompt() {
+        let mut prompted = false;
+        confirm_install_with(&packages(), Some(true), true, |_| {
+            prompted = true;
+            Ok("n\n".to_string())
+        })
+        .unwrap();
+        assert!(!prompted);
+    }
+
+    #[test]
+    fn no_flag_refuses_without_prompting() {
+        let error = confirm_install_with(&packages(), Some(false), true, |_| {
+            panic!("must not prompt with --no")
+        })
+        .unwrap_err();
+        assert!(error.message.contains("no YES option"));
+    }
+
+    #[test]
+    fn non_interactive_without_yes_refuses_and_mentions_yes() {
+        let error = confirm_install_with(&packages(), None, false, |_| {
+            panic!("must not prompt without a terminal")
+        })
+        .unwrap_err();
+        assert!(error.message.contains("not installed"));
+        assert!(error.message.contains("--yes"));
+    }
+
+    #[test]
+    fn npx_cache_dir_is_under_the_cache_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let path = super::exec_cache_dir(&cache, &["cowsay@1.6.0".to_string()]);
+        assert_eq!(path.parent(), Some(cache.join("_npx").as_path()));
+        assert!(path.file_name().is_some());
+    }
+
+    #[test]
+    fn interactive_prompt_accepts_y_and_refuses_n() {
+        let mut prompt = String::new();
+        confirm_install_with(&packages(), None, true, |text| {
+            prompt = text.to_string();
+            Ok("y\n".to_string())
+        })
+        .unwrap();
+        assert!(prompt.contains("Ok to proceed? (y)"), "prompt: {prompt}");
+
+        let error = confirm_install_with(&packages(), None, true, |_| Ok("n\n".to_string()))
+            .unwrap_err();
+        assert_eq!(error.message, "canceled");
+    }
 }

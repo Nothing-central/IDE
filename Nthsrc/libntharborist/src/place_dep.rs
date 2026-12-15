@@ -209,3 +209,145 @@ fn deepest_target(tree: &Tree, requester: NodeId, name: &str) -> Option<NodeId> 
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::can_place_dep::PlacementState;
+    use serde_json::json;
+
+    fn pkg(name: &str, version: &str, deps: Value) -> Map<String, Value> {
+        json!({"name": name, "version": version, "dependencies": deps})
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn conflicting_version_is_nested_under_its_dependent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_pkg = pkg("root", "1.0.0", json!({"chalk": "^4.1.2", "color-name": "1.1.3"}));
+        let mut tree = Tree::new(dir.path(), root_pkg);
+        let root = tree.root;
+        tree.add_child(
+            root,
+            "chalk",
+            pkg("chalk", "4.1.2", json!({"color-name": "^1.1.4"})),
+            None,
+            None,
+        );
+        tree.add_child(
+            root,
+            "color-name",
+            pkg("color-name", "1.1.4", json!({})),
+            None,
+            None,
+        );
+        tree.resolve_all_edges();
+
+        // Explicit `color-name@1.1.3` request replaces the root copy.
+        let root_edge = tree.node(root).edges_out["color-name"];
+        let result = place_dep(
+            &mut tree,
+            root_edge,
+            pkg("color-name", "1.1.3", json!({})),
+            None,
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(result, PlacementResult::Replaced(_)));
+        tree.resolve_all_edges();
+        assert_eq!(
+            tree.node(root).children["color-name"],
+            match result {
+                PlacementResult::Replaced(id) => id,
+                _ => unreachable!(),
+            }
+        );
+        assert_eq!(
+            tree.node(tree.node(root).children["color-name"])
+                .version(),
+            Some("1.1.3")
+        );
+
+        // Chalk still needs ^1.1.4, which now conflicts with the root copy.
+        let chalk_id = tree.node(root).children["chalk"];
+        let chalk_edge = tree.node(chalk_id).edges_out["color-name"];
+        assert!(tree.edge(chalk_edge).error.is_some());
+        let nested = place_dep(
+            &mut tree,
+            chalk_edge,
+            pkg("color-name", "1.1.4", json!({})),
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        let PlacementResult::Placed(nested_id) = nested else {
+            panic!("expected nested placement");
+        };
+        assert_eq!(
+            tree.node(nested_id).location,
+            "node_modules/chalk/node_modules/color-name"
+        );
+        assert_eq!(tree.node(nested_id).version(), Some("1.1.4"));
+        tree.resolve_all_edges();
+        assert!(tree.edge(chalk_edge).error.is_none());
+    }
+
+    #[test]
+    fn explicit_version_replaces_compatible_root_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_pkg = pkg("root", "1.0.0", json!({"chalk": "^4.1.2", "color-name": "1.1.3"}));
+        let mut tree = Tree::new(dir.path(), root_pkg);
+        let root = tree.root;
+        tree.add_child(
+            root,
+            "chalk",
+            pkg("chalk", "4.1.2", json!({"color-name": "~1.1.3"})),
+            None,
+            None,
+        );
+        tree.add_child(
+            root,
+            "color-name",
+            pkg("color-name", "1.1.4", json!({})),
+            None,
+            None,
+        );
+        tree.resolve_all_edges();
+        let root_edge = tree.node(root).edges_out["color-name"];
+        let result = place_dep(
+            &mut tree,
+            root_edge,
+            pkg("color-name", "1.1.3", json!({})),
+            None,
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(matches!(result, PlacementResult::Replaced(_)));
+        tree.resolve_all_edges();
+        let chalk_id = tree.node(root).children["chalk"];
+        let chalk_edge = tree.node(chalk_id).edges_out["color-name"];
+        assert!(tree.edge(chalk_edge).error.is_none());
+        assert!(tree
+            .node(chalk_id)
+            .children
+            .get("color-name")
+            .is_none());
+        let check = can_place_dep(
+            &tree,
+            tree.node(tree.node(root).children["color-name"]),
+            root,
+            root_edge,
+            false,
+            false,
+        );
+        assert_eq!(check, PlacementState::Keep);
+    }
+}

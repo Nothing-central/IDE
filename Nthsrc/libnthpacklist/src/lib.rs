@@ -94,6 +94,7 @@ pub struct Edge {
     pub to: Option<Box<Tree>>,
 }
 
+#[allow(dead_code)]
 fn io_err(err: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err.to_string())
 }
@@ -891,6 +892,7 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
+    #[allow(dead_code)]
     fn tree_for(root: &Path) -> Tree {
         Tree::from_package(
             root,

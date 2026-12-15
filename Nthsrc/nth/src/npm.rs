@@ -210,7 +210,6 @@ impl Npm {
         } else {
             Some(self.argv.remove(0))
         };
-        let command = command_arg.as_deref().and_then(deref);
 
         let loglevel = self.config.get("loglevel");
         let stdout_color = self.color();

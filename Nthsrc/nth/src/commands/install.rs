@@ -120,7 +120,7 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
         registry: fetch.registry.clone(),
         offline: bool_opt(&npm.config.get("offline")),
         prefer_offline: bool_opt(&npm.config.get("prefer-offline")),
-        prefer_online: true,
+        prefer_online: bool_opt(&npm.config.get("prefer-online")),
         ignore_scripts,
         foreground_scripts,
         script_shell,

@@ -392,7 +392,23 @@ async fn to_registry_response(resp: reqwest::Response) -> Result<RegistryRespons
             None => headers.push((name, vec![value])),
         }
     }
-    let body = resp.bytes().await?.to_vec();
+    let mut body = resp.bytes().await?.to_vec();
+    let gzipped = headers.iter().any(|(k, values)| {
+        k == "content-encoding"
+            && values
+                .iter()
+                .any(|v| v.to_lowercase().split(',').any(|e| e.trim() == "gzip"))
+    });
+    if gzipped {
+        use std::io::Read as _;
+        let mut decoder = flate2::read::GzDecoder::new(&body[..]);
+        let mut decoded = Vec::new();
+        decoder
+            .read_to_end(&mut decoded)
+            .map_err(|e| FetchError::Json(e.to_string()))?;
+        body = decoded;
+        headers.retain(|(k, _)| k != "content-encoding" && k != "content-length");
+    }
     Ok(RegistryResponse {
         status: status.as_u16(),
         status_text: status.canonical_reason().unwrap_or("").to_string(),
@@ -418,14 +434,10 @@ pub async fn reg_fetch(uri: &str, opts: &FetchOpts) -> Result<RegistryResponse, 
     // if we did not get a fully qualified URI, then we look at the registry
     // config or relevant scope to resolve it.
     let uri_valid = url_is_valid(uri);
-    let mut registry = opts
-        .registry
-        .clone()
-        .unwrap_or_else(|| default_opts().registry.to_string());
     let mut uri = uri.to_string();
 
     if !uri_valid {
-        registry = pick_registry(opts.spec_scope.as_deref(), &opts);
+        let registry = pick_registry(opts.spec_scope.as_deref(), &opts);
         opts.registry = Some(registry.clone());
 
         // JS: registry.trim().replace(/\/?$/g, '') — removes ONE trailing slash
@@ -529,6 +541,11 @@ pub async fn reg_fetch(uri: &str, opts: &FetchOpts) -> Result<RegistryResponse, 
 
         for (k, v) in &headers {
             request = request.header(k.as_str(), v.as_str());
+        }
+        if !has_header(&headers, "accept-encoding") {
+            // The registry serves compressed packuments/tarballs; without
+            // this, multi-megabyte JSON is transferred uncompressed.
+            request = request.header("accept-encoding", "gzip");
         }
 
         // content-type defaulting from index.js

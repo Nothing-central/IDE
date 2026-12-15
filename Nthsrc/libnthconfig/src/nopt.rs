@@ -209,7 +209,7 @@ fn parse_args(
 
             let arg_type: Vec<ConfigType> = types.get(&arg).cloned().unwrap_or_default();
             let has_type = types.contains_key(&arg) && !arg_type.is_empty();
-            let mut arg_type = arg_type;
+            let arg_type = arg_type;
             let is_type_array = if arg_type.len() == 1 {
                 false
             } else {
@@ -485,7 +485,7 @@ fn clean_events(
         }
 
         if cleaned.is_empty() && !raw_type.contains(&ConfigType::Array) {
-            data.remove(&key);
+            data.shift_remove(&key);
         } else if is_array {
             data.insert(key, Value::List(cleaned));
         } else {

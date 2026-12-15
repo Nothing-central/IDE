@@ -52,6 +52,7 @@ pub fn check_git_configs() -> GitConfigFlags {
 // CHANGED: renamed from SpawnOpts -> GitSpawnOpts to avoid collision with
 // spawn.rs's SpawnOpts. This is the output of make_opts, consumed by run_process.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct GitSpawnOpts {
     pub stdio_string: bool,
     pub shell: bool,

@@ -4,6 +4,7 @@ use libnthgit::is_clean::is_clean;
 use libnthgit::spawn::SpawnOpts;
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum EnforceCleanError {
     NotClean,
     Git(GitError),

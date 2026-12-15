@@ -2,6 +2,7 @@
 pub use crate::errors::GitError;
 use regex::Regex;
 
+#[allow(dead_code)]
 pub struct RawSpawnError {
     pub stderr: String,
     pub stdout: String,

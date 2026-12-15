@@ -1,8 +1,7 @@
 //! Port of `bin-links` (`lib/link-bins.js`, `bin-target.js`, `link-gently.js`,
 //! `fix-bin.js`, `get-paths.js`).
 //!
-//! FLAG: Windows uses a plain symlink instead of `cmd-shim`'s `.cmd`/`.ps1`
-//! shims.
+//! Windows uses `cmd-shim`-style `.cmd` and `.ps1` shims instead of symlinks.
 
 use serde_json::{Map, Value};
 use std::fs;
@@ -132,8 +131,100 @@ fn link_gently(path: &Path, abs_from: &Path, to: &Path, force: bool) -> io::Resu
     }
 
     fs::create_dir_all(parent)?;
-    symlink_file(&from, to)?;
+    if cfg!(windows) {
+        write_windows_shim(abs_from, to)?;
+    } else {
+        symlink_file(&from, to)?;
+    }
     fix_bin(abs_from)
+}
+
+/// Parse a `#!` line into `(program, args)` like `cmd-shim`.
+fn shebang_program(content: &str) -> Option<(String, String)> {
+    let first = content.trim_start().lines().next()?.trim();
+    let rest = first.strip_prefix("#!")?.trim();
+    let mut tokens = rest.split_whitespace();
+    let mut program = tokens.next()?;
+    if program == "env" || program.ends_with("/env") || program.ends_with("\\env") {
+        loop {
+            let token = tokens.next()?;
+            if !token.contains('=') {
+                program = token;
+                break;
+            }
+        }
+    }
+    let args = tokens.collect::<Vec<_>>().join(" ");
+    Some((program.to_string(), args))
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn remove_if_exists(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+/// Write the sh script plus the `.cmd` and `.ps1` shims, like `cmd-shim`.
+/// This function is not `cfg`-gated so the text it produces can be tested on
+/// any host.
+pub(crate) fn write_windows_shim(abs_from: &Path, to: &Path) -> io::Result<()> {
+    let parent = to.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let sh_target = relative_path(parent, abs_from)
+        .unwrap_or_else(|| abs_from.to_path_buf())
+        .to_string_lossy()
+        .replace('\\', "/");
+    let win_target = sh_target.replace('/', "\\");
+    let content = fs::read_to_string(abs_from).unwrap_or_default();
+    let shebang = shebang_program(&content);
+
+    let (sh, cmd, ps1) = match shebang {
+        Some((program, args)) => {
+            let sh_prog = program.replace('\\', "/");
+            let win_prog = program.replace('/', "\\");
+            let args = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" {args}")
+            };
+            let sh = format!(
+                "#!/bin/sh\nbasedir=$(dirname \"$(echo \"$0\" | sed -e 's,\\\\,/,g')\")\nexec \"{sh_prog}\"{args} \"$basedir/{sh_target}\" \"$@\"\n"
+            );
+            let cmd = format!(
+                "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\{win_prog}.exe\" (\r\n  SET \"_prog=%dp0%\\{win_prog}.exe\"\r\n) ELSE (\r\n  SET \"_prog={win_prog}\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"{args} \"%dp0%\\{win_target}\" %*\r\n"
+            );
+            let ps1 = format!(
+                "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n\n$exe=\"\"\nif ($PSVersionTable.PSVersion -lt \"6.0\" -or $IsWindows) {{\n  $exe=\".exe\"\n}}\n$ret=0\nif (Test-Path \"$basedir/{sh_prog}$exe\") {{\n  if ($MyInvocation.ExpectingInput) {{\n    $input | & \"$basedir/{sh_prog}$exe\"{args} \"$basedir/{sh_target}\" $args\n  }} else {{\n    & \"$basedir/{sh_prog}$exe\"{args} \"$basedir/{sh_target}\" $args\n  }}\n  $ret=$LASTEXITCODE\n}} else {{\n  if ($MyInvocation.ExpectingInput) {{\n    $input | & \"{sh_prog}$exe\"{args} \"$basedir/{sh_target}\" $args\n  }} else {{\n    & \"{sh_prog}$exe\"{args} \"$basedir/{sh_target}\" $args\n  }}\n  $ret=$LASTEXITCODE\n}}\nexit $ret\n"
+            );
+            (sh, cmd, ps1)
+        }
+        None => {
+            let sh = format!(
+                "#!/bin/sh\nbasedir=$(dirname \"$(echo \"$0\" | sed -e 's,\\\\,/,g')\")\nexec \"$basedir/{sh_target}\" \"$@\"\n"
+            );
+            let cmd = format!(
+                "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n\"%dp0%\\{win_target}\" %*\r\n"
+            );
+            let ps1 = format!(
+                "#!/usr/bin/env pwsh\n$basedir=Split-Path $MyInvocation.MyCommand.Definition -Parent\n$ret=0\nif ($MyInvocation.ExpectingInput) {{\n  $input | & \"$basedir/{sh_target}\" $args\n}} else {{\n  & \"$basedir/{sh_target}\" $args\n}}\n$ret=$LASTEXITCODE\nexit $ret\n"
+            );
+            (sh, cmd, ps1)
+        }
+    };
+
+    let cmd_path = with_suffix(to, ".cmd");
+    let ps1_path = with_suffix(to, ".ps1");
+    for path in [to, cmd_path.as_path(), ps1_path.as_path()] {
+        remove_if_exists(path);
+    }
+    fs::write(to, sh)?;
+    fs::write(&cmd_path, cmd)?;
+    fs::write(&ps1_path, ps1)?;
+    Ok(())
 }
 
 fn remove_link(path: &Path) -> io::Result<()> {
@@ -239,6 +330,50 @@ mod tests {
             let mode = fs::metadata(pkg.join("cli.js")).unwrap().permissions().mode();
             assert_eq!(mode & 0o111, 0o111);
         }
+    }
+
+    #[test]
+    fn windows_shims_are_generated_for_node_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("node_modules").join("foo");
+        fs::create_dir_all(&pkg).unwrap();
+        let script = pkg.join("cli.js");
+        fs::write(&script, "#!/usr/bin/env node\nconsole.log(1)\n").unwrap();
+        let to = dir
+            .path()
+            .join("node_modules")
+            .join(".bin")
+            .join("foo");
+
+        write_windows_shim(&script, &to).unwrap();
+        let cmd = fs::read_to_string(with_suffix(&to, ".cmd")).unwrap();
+        let ps1 = fs::read_to_string(with_suffix(&to, ".ps1")).unwrap();
+        assert!(cmd.contains("%dp0%\\..\\foo\\cli.js"), "cmd: {cmd}");
+        assert!(cmd.contains("_prog=node") || cmd.contains("_prog=%dp0%\\node.exe"));
+        assert!(ps1.contains("../foo/cli.js"), "ps1: {ps1}");
+        assert!(fs::read_to_string(&to).unwrap().starts_with("#!/bin/sh"));
+        assert!(!fs::symlink_metadata(&to)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn windows_shims_handle_scripts_without_a_shebang() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("node_modules").join("native");
+        fs::create_dir_all(&pkg).unwrap();
+        let script = pkg.join("tool.exe");
+        fs::write(&script, "MZ").unwrap();
+        let to = dir
+            .path()
+            .join("node_modules")
+            .join(".bin")
+            .join("tool");
+        write_windows_shim(&script, &to).unwrap();
+        let cmd = fs::read_to_string(with_suffix(&to, ".cmd")).unwrap();
+        assert!(cmd.contains("%dp0%\\..\\native\\tool.exe"), "cmd: {cmd}");
+        assert!(cmd.trim_end().ends_with("%*"));
     }
 
     #[test]

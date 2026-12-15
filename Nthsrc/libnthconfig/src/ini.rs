@@ -147,7 +147,7 @@ fn merge_dotted_sections(out: &mut Map) {
         remove.push(key);
     }
     for key in remove {
-        out.remove(&key);
+        out.shift_remove(&key);
     }
 }
 

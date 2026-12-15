@@ -458,50 +458,74 @@ impl Fetcher {
         // JS uses `this.package` only: the manifest is not read from the
         // destination here. `FileFetcher.extract` chmods bins afterwards.
         let bins = self.package.as_ref().map(bin_paths).unwrap_or_default();
-        let mut saw_ignores: HashSet<String> = HashSet::new();
         let allow_git_ignore = self.opts.allow_git_ignore;
+        let fmode = self.opts.fmode;
+        let dmode = self.opts.dmode;
+        let umask = self.opts.umask;
+        let full_read_json = self.opts.full_read_json;
+        let read_unpacked = self.kind == Kind::File && self.package.is_none();
+        let dest = dest.to_path_buf();
+        let data = tarball.data;
 
-        let opts = ExtractOptions {
-            strip: 1,
-            file_mode: self.opts.fmode,
-            dir_mode: self.opts.dmode,
-            umask: self.opts.umask,
-            exec_paths: bins,
-            filter: Some(Box::new(move |entry| {
-                // `/Link$/.test(type)` returns false; anything that is not a
-                // `File$` returns `undefined`, which tar treats as excluded.
-                // Directories are recreated from the file paths.
-                if entry.kind != libnthtar::EntryKind::File {
-                    return false;
-                }
-                let base = entry
-                    .path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&entry.path)
-                    .to_string();
-                if base == ".npmignore" {
-                    saw_ignores.insert(entry.path.clone());
-                } else if base == ".gitignore" && !allow_git_ignore {
-                    let renamed =
-                        entry.path.trim_end_matches(".gitignore").to_string() + ".npmignore";
-                    if saw_ignores.contains(&renamed) {
+        // Untarring is CPU-bound (gzip + file writes). Run it on the blocking
+        // pool so concurrent extracts really use more than one core.
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut saw_ignores: HashSet<String> = HashSet::new();
+            let opts = ExtractOptions {
+                strip: 1,
+                file_mode: fmode,
+                dir_mode: dmode,
+                umask,
+                exec_paths: bins,
+                filter: Some(Box::new(move |entry| {
+                    // `/Link$/.test(type)` returns false; anything that is not a
+                    // `File$` returns `undefined`, which tar treats as excluded.
+                    // Directories are recreated from the file paths.
+                    if entry.kind != libnthtar::EntryKind::File {
                         return false;
                     }
-                    entry.path = renamed;
-                }
-                true
-            })),
-        };
-        extract(&tarball.data, dest, opts)?;
+                    let base = entry
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&entry.path)
+                        .to_string();
+                    if base == ".npmignore" {
+                        saw_ignores.insert(entry.path.clone());
+                    } else if base == ".gitignore" && !allow_git_ignore {
+                        let renamed = entry.path.trim_end_matches(".gitignore").to_string()
+                            + ".npmignore";
+                        if saw_ignores.contains(&renamed) {
+                            return false;
+                        }
+                        entry.path = renamed;
+                    }
+                    true
+                })),
+            };
+            extract(&data, &dest, opts)?;
 
-        if self.kind == Kind::File && self.package.is_none() {
-            // `FileFetcher.extract`: read the unpacked manifest and make its
-            // bin scripts executable. Best effort, like JS.
-            if let Ok(pkg) = package_json(self, dest) {
-                chmod_bins(&pkg, dest);
+            if read_unpacked {
+                // `FileFetcher.extract`: read the unpacked manifest and make its
+                // bin scripts executable. Best effort, like JS.
+                let mut pkg = PackageJson::load(&dest, false).ok();
+                let manifest = pkg.as_mut().and_then(|pkg| {
+                    let result = if full_read_json {
+                        pkg.prepare(NormalizeOpts::default())
+                    } else {
+                        pkg.normalize(NormalizeOpts::default())
+                    };
+                    result.ok()?;
+                    pkg.content().cloned()
+                });
+                if let Some(pkg) = manifest {
+                    chmod_bins(&pkg, &dest);
+                }
             }
-        }
+            Ok(())
+        })
+        .await
+        .map_err(|e| PacoteError::Package(e.to_string()))??;
         Ok(())
     }
 

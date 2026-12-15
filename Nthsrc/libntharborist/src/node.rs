@@ -44,6 +44,9 @@ pub struct NodeData {
     pub error: Option<String>,
     /// True if this node has been detached/removed from the tree.
     pub removed: bool,
+    /// Optional node that cannot be installed on this platform. It stays in
+    /// the ideal tree (and lockfile) but reify does not extract it.
+    pub inert: bool,
 }
 
 impl NodeData {
@@ -98,6 +101,7 @@ impl NodeData {
             overridden: false,
             error: None,
             removed: false,
+            inert: false,
         }
     }
 

@@ -18,6 +18,7 @@ use crate::shrinkwrap::{
     save_lockfile, update_root_specs, SaveSpecOptions, ShrinkwrapError,
 };
 use crate::tree::Tree;
+use futures_util::stream::{self, StreamExt};
 use libnthpacote::extract;
 use libnthpacote::fetcher::Opts as PacoteOpts;
 use libnthrunscript::{run_script, RunScriptOptions, StdioMode};
@@ -157,7 +158,7 @@ pub async fn reify(
     let ideal_nodes: Vec<_> = ideal
         .nodes
         .iter()
-        .filter(|node| !node.removed && is_installable_node(node, &root))
+        .filter(|node| !node.removed && !node.inert && is_installable_node(node, &root))
         .map(|node| node.id)
         .collect();
     let mut changed = Vec::new();
@@ -181,6 +182,7 @@ pub async fn reify(
         .filter(|node| {
             !ideal.find_by_location(&node.location).is_some_and(|id| {
                 !ideal.node(id).removed
+                    && !ideal.node(id).inert
                     && equivalent(node, ideal.node(id))
                     && !location_under_any(&node.location, &changed_locations)
             })
@@ -264,14 +266,36 @@ pub async fn reify(
         remove_path(remove).map_err(|error| io_error(remove, error))?;
     }
 
-    changed.sort_by_key(|id| ideal.node(*id).location.matches('/').count());
-    for id in &changed {
-        let node = ideal.node(*id);
-        if node.is_link {
-            create_link(node).map_err(|error| io_error(&node.path, error))?;
-        } else {
-            extract_node(node, &pacote_options, &root).await?;
+    changed.sort_by_key(|id| node_depth(&ideal.node(*id).location));
+    // Fetch and extract tarballs concurrently, with npm's concurrency limit.
+    // Process one tree depth at a time so a parent is extracted before its
+    // nested children.
+    let mut start = 0;
+    while start < changed.len() {
+        let depth = node_depth(&ideal.node(changed[start]).location);
+        let mut end = start;
+        while end < changed.len() && node_depth(&ideal.node(changed[end]).location) == depth {
+
+            end += 1;
         }
+        let mut jobs = Vec::new();
+        for id in &changed[start..end] {
+            let node = ideal.node(*id);
+            if node.is_link {
+                create_link(node).map_err(|error| io_error(&node.path, error))?;
+            } else {
+                let node = node.clone();
+                let options = pacote_options.clone();
+                let root = root.clone();
+                jobs.push(async move { extract_node(&node, &options, &root).await });
+            }
+        }
+        let results: Vec<Result<(), ReifyError>> =
+            stream::iter(jobs).buffer_unordered(15).collect().await;
+        for result in results {
+            result?;
+        }
+        start = end;
     }
 
     // `rebuild()` links bins before the install scripts run.
@@ -295,7 +319,7 @@ pub async fn reify(
 
     if !options.ignore_scripts && !pacote_options.ignore_scripts {
         let mut scripts = changed.clone();
-        scripts.sort_by_key(|id| std::cmp::Reverse(ideal.node(*id).location.matches('/').count()));
+        scripts.sort_by_key(|id| std::cmp::Reverse(node_depth(&ideal.node(*id).location)));
         for id in scripts {
             let node = ideal.node(id);
             if node.is_link {
@@ -319,6 +343,10 @@ pub async fn reify(
         changed: changed_only,
         diff,
     })
+}
+
+fn node_depth(location: &str) -> usize {
+    location.matches("node_modules/").count()
 }
 
 fn is_installed_location(location: &str) -> bool {

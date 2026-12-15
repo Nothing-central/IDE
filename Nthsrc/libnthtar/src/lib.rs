@@ -7,7 +7,6 @@
 //! here. PAX headers, sparse files and hardlinks are not reproduced.
 
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 use flate2::{Compression, GzBuilder};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};

@@ -289,7 +289,7 @@ impl Config {
             data.insert(where_.to_string(), ConfigData::new());
         }
 
-        let mut config = Config {
+        let config = Config {
             loaded: false,
             flatten_fn: options.flatten,
             flat_options: None,
@@ -490,7 +490,7 @@ impl Config {
         self.check_deprecated(key);
         let layer = self.data.get_mut(where_).expect("config layer");
         layer.data.insert(key.to_string(), value.clone());
-        layer.lazy.remove(key);
+        layer.lazy.shift_remove(key);
         if CONF_FILE_TYPES.contains(&where_) {
             layer.raw.insert(key.to_string(), value);
         }
@@ -508,10 +508,10 @@ impl Config {
             panic!("invalid config location param: {where_}");
         }
         let layer = self.data.get_mut(where_).expect("config layer");
-        layer.data.remove(key);
-        layer.lazy.remove(key);
+        layer.data.shift_remove(key);
+        layer.lazy.shift_remove(key);
         if CONF_FILE_TYPES.contains(&where_) {
-            layer.raw.remove(key);
+            layer.raw.shift_remove(key);
         }
         let layer = self.data.get_mut(where_).expect("config layer");
         layer.valid = None;

@@ -18,7 +18,7 @@ libnthssri = { path = "../libnthssri" }
 libnthtar = { path = "../libnthtar" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
-tokio = { version = "1", features = ["process"] }
+tokio = { version = "1", features = ["process", "rt"] }
 url = "2"
 
 [dev-dependencies]

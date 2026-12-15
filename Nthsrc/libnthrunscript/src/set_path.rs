@@ -2,7 +2,7 @@
 // (was set-path.js)
 
 use std::collections::HashMap;
-use std::path::{Path, MAIN_SEPARATOR};
+use std::path::Path;
 
 // JS uses path.delimiter (: on posix, ; on windows) — std::path::MAIN_SEPARATOR
 // is the dir separator, not the PATH delimiter. We need the PATH delimiter.

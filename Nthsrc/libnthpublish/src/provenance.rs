@@ -22,6 +22,7 @@ use crate::publish::{PublishError, PublishOpts};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
+#[allow(dead_code)]
 pub const INTOTO_PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 pub const INTOTO_STATEMENT_V01_TYPE: &str = "https://in-toto.io/Statement/v0.1";
 pub const INTOTO_STATEMENT_V1_TYPE: &str = "https://in-toto.io/Statement/v1";

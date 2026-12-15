@@ -3,6 +3,7 @@ use libnthgit::errors::GitError;
 use libnthgit::spawn::{spawn, SpawnOpts};
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum RetrieveTagError {
     Git(GitError),
     InvalidTag(String),

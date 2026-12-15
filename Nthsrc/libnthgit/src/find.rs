@@ -1,6 +1,6 @@
 // find.rs
 use crate::is::{self, IsOpts};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct FindOpts {
     pub cwd: Option<PathBuf>,

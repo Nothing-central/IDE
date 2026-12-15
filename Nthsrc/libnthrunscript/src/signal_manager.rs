@@ -29,6 +29,7 @@ static HANDLERS_INSTALLED: once_cell::sync::Lazy<Mutex<bool>> =
     once_cell::sync::Lazy::new(|| Mutex::new(false));
 
 #[cfg(unix)]
+#[allow(dead_code)]
 fn forward_signal(sig: SignalKind) {
     let pids = RUNNING_PROCS.lock().unwrap().clone();
     for pid in pids {

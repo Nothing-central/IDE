@@ -8,11 +8,13 @@ description = "Port of @npmcli/arborist for nth"
 libnthnpkgarg = { path = "../libnthnpkgarg" }
 libnthpackagejson = { path = "../libnthpackagejson" }
 libnthpacote = { path = "../libnthpacote" }
+libnthinstallchecks = { path = "../libnthinstallchecks" }
 libnthrunscript = { path = "../libnthrunscript" }
 libnthsemver = { path = "../libnthsemver" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["fs"] }
+futures-util = "0.3"
 
 [dev-dependencies]
 libnthtar = { path = "../libnthtar" }
