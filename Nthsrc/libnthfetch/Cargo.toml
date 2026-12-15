@@ -1,0 +1,22 @@
+[package]
+name = "libnthfetch"
+version = "0.1.0"
+edition = "2021"
+description = "Port of npm-registry-fetch for nth"
+# FLAG: license/authors/repository omitted, same as the sibling crates.
+# npm-registry-fetch is ISC.
+
+[dependencies]
+# `json` is needed for RequestBuilder::json and `.json()`.
+# FLAG: default features pull in native-tls (OpenSSL on Linux). If you want
+# rustls instead:
+#   reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+# `preserve_order` per the handoff spec's rule for serde_json in this workspace.
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2"
+percent-encoding = "2"
+# Basic auth: JS does Buffer.from(pw, 'base64') / .toString('base64').
+base64 = "0.22"
+flate2 = "1"
+tokio = { version = "1", features = ["time"] }

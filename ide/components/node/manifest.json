@@ -1,0 +1,7 @@
+{
+  "id": "node",
+  "version": "managed",
+  "requires": [],
+  "removable": true,
+  "description": "Node.js and npm runtime"
+}

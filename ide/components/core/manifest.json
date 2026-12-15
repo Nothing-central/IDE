@@ -1,0 +1,7 @@
+{
+  "id": "core",
+  "version": "0.1.0",
+  "requires": [],
+  "removable": false,
+  "description": "Editor, file access, settings, and integrated command runner"
+}

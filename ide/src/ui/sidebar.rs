@@ -1,0 +1,318 @@
+use crate::app::{IdeApp, SidebarTab};
+use crate::theme;
+use eframe::egui::{self, RichText};
+use std::path::{Path, PathBuf};
+
+pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
+    let resp = egui::Panel::left("sidebar")
+        .default_size(app.settings.layout.sidebar_width)
+        .size_range(180.0..=520.0)
+        .frame(egui::Frame::new().fill(theme::BG_PANEL).inner_margin(10.0))
+        .show(ui, |ui| match app.sidebar_tab {
+            SidebarTab::Files => files(app, ui),
+            SidebarTab::Search => search(app, ui),
+            SidebarTab::Git => placeholder(ui, "Git", "Stage, commit, branches, diff. (libgit2)"),
+            SidebarTab::Packages => packages(app, ui),
+            SidebarTab::Android => placeholder(
+                ui,
+                "Android",
+                "Gradle tasks, ADB devices, dependency panel.",
+            ),
+        });
+    app.settings.layout.sidebar_width = resp.response.rect.width();
+}
+
+fn placeholder(ui: &mut egui::Ui, title: &str, hint: &str) {
+    theme::section_label(ui, title);
+    ui.add_space(6.0);
+    ui.label(RichText::new(hint).color(theme::TEXT_MUTED));
+}
+
+fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        theme::section_label(ui, "Explorer");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Open folder").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_directory(&app.project_root)
+                    .pick_folder()
+                {
+                    app.open_folder(&path);
+                }
+            }
+        });
+    });
+    ui.add_space(4.0);
+
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut app.open_folder_path)
+                .hint_text("Folder path")
+                .desired_width(f32::INFINITY),
+        );
+        if ui.small_button("Go").clicked() {
+            let path = PathBuf::from(app.open_folder_path.trim());
+            app.open_folder(&path);
+        }
+    });
+    ui.add_space(6.0);
+
+    let project_name = app
+        .project_root
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "IDE ide".into());
+    let root = app.project_root.clone();
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.make_persistent_id(("project-root", &root)),
+        true,
+    );
+    let root_icon = if state.is_open() {
+        &app.file_icons.folder_open
+    } else {
+        &app.file_icons.folder
+    };
+    state
+        .show_header(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Image::new(root_icon)
+                        .fit_to_exact_size(egui::vec2(16.0, 16.0))
+                        .tint(theme::GOLD_BRIGHT),
+                );
+                ui.label(
+                    egui::RichText::new(project_name)
+                        .strong()
+                        .color(theme::GOLD_BRIGHT),
+                );
+            });
+        })
+        .body(|ui| show_directory(app, ui, &root, 0));
+}
+
+fn search(app: &mut IdeApp, ui: &mut egui::Ui) {
+    theme::section_label(ui, "Search in files");
+    ui.add_space(6.0);
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut app.search_query)
+            .hint_text("Search project text")
+            .desired_width(f32::INFINITY),
+    );
+    let query = app.search_query.trim().to_lowercase();
+    if query.is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new("Searches text files in the open folder.").color(theme::TEXT_MUTED));
+        return;
+    }
+    if response.changed() || app.search_cached_query != query {
+        app.search_results.clear();
+        collect_matches(&app.project_root, &query, &mut app.search_results, 0);
+        app.search_cached_query = query;
+    }
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(format!("{} matches", app.search_results.len()))
+            .small()
+            .color(theme::TEXT_MUTED),
+    );
+    let mut selected = None;
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (path, line, text) in &app.search_results {
+            let label = format!(
+                "{}:{}  {}",
+                path.strip_prefix(&app.project_root)
+                    .unwrap_or(path)
+                    .display(),
+                line,
+                text.trim()
+            );
+            if ui
+                .selectable_label(false, RichText::new(label).small())
+                .clicked()
+            {
+                selected = Some(path.clone());
+            }
+        }
+    });
+    if let Some(path) = selected {
+        app.open_file(&path);
+    }
+}
+
+fn collect_matches(
+    directory: &Path,
+    query: &str,
+    results: &mut Vec<(PathBuf, usize, String)>,
+    depth: usize,
+) {
+    if depth > 12 || results.len() >= 500 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if results.len() >= 500 {
+            break;
+        }
+        let path = entry.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if matches!(
+            name.as_ref(),
+            ".git" | "target" | "node_modules" | ".next" | ".cache" | "dist" | "build"
+        ) {
+            continue;
+        }
+        if path.is_dir() {
+            collect_matches(&path, query, results, depth + 1);
+        } else if path
+            .metadata()
+            .map(|meta| meta.len() <= 2 * 1024 * 1024)
+            .unwrap_or(false)
+        {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (index, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(query) {
+                    results.push((path.clone(), index + 1, line.chars().take(240).collect()));
+                    if results.len() >= 500 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: usize) {
+    if depth > 5 {
+        return;
+    }
+
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let excluded = matches!(name.as_ref(), ".git" | "target" | "node_modules" | ".cache");
+            !excluded
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        let a_dir = a.is_dir();
+        let b_dir = b.is_dir();
+        b_dir
+            .cmp(&a_dir)
+            .then_with(|| a.file_name().cmp(&b.file_name()))
+    });
+
+    for path in entries {
+        if path.is_dir() {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id(("project-directory", &path)),
+                depth < 1,
+            );
+            let icon = if state.is_open() {
+                &app.file_icons.folder_open
+            } else {
+                &app.file_icons.folder
+            };
+            state
+                .show_header(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Image::new(icon)
+                                .fit_to_exact_size(egui::vec2(16.0, 16.0))
+                                .tint(theme::GOLD_DIM),
+                        );
+                        ui.label(egui::RichText::new(name).color(theme::TEXT));
+                    });
+                })
+                .body(|ui| show_directory(app, ui, &path, depth + 1));
+        } else {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let (_, badge_color) = theme::file_badge(&name);
+            let active = app
+                .files
+                .get(app.active_file)
+                .and_then(|file| file.path.as_deref())
+                == Some(path.as_path());
+            let row = ui.horizontal(|ui| {
+                ui.add_space((depth as f32) * 10.0);
+                ui.add(
+                    egui::Image::new(&app.file_icons.file)
+                        .fit_to_exact_size(egui::vec2(16.0, 16.0))
+                        .tint(badge_color),
+                );
+                ui.selectable_label(
+                    active,
+                    egui::RichText::new(&name).color(if active {
+                        theme::GOLD_BRIGHT
+                    } else {
+                        theme::TEXT
+                    }),
+                )
+            });
+            if row.inner.clicked() {
+                app.open_file(&path);
+            }
+        }
+    }
+}
+
+fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
+    theme::section_label(ui, "nth · package search");
+    ui.add_space(6.0);
+    ui.add(
+        egui::TextEdit::singleline(&mut app.pkg_query)
+            .hint_text("Package name or Maven coordinate")
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(8.0);
+    if app.pkg_query.trim().is_empty() {
+        ui.label(RichText::new("Results stream in here.").color(theme::TEXT_MUTED));
+    } else {
+        // Mock result card so the layout can be styled. Wire to nth later.
+        egui::Frame::new()
+            .fill(theme::BG_RAISED)
+            .corner_radius(6.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("com.squareup.retrofit2:retrofit")
+                        .strong()
+                        .color(theme::GOLD_BRIGHT),
+                );
+                ui.label(
+                    RichText::new("Type-safe HTTP client for Android and Java")
+                        .small()
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("✅ already in your store")
+                            .small()
+                            .color(theme::OK),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    let _ = ui.button("2.9.0 ▼");
+                    let _ = ui.button("+ Add to project");
+                });
+            });
+    }
+}

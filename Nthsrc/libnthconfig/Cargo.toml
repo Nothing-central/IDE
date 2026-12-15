@@ -1,0 +1,27 @@
+[package]
+name = "libnthconfig"
+version = "0.1.0"
+edition = "2021"
+
+# Port of `@npmcli/config@11.2.1` (workspaces/config/lib/).
+#
+# Rust has no `nopt` singleton and no `ini` package in the dependency set, so
+# two dependency ports live here as modules:
+#   src/nopt.rs  - port of nopt@10.0.1 (lib/nopt-lib.js + lib/type-defs.js)
+#   src/ini.rs   - port of ini@7.0.0 (lib/ini.js)
+# They are flagged at the top of each file.
+#
+# `walk-up-path`, `@npmcli/package-json` and `@npmcli/map-workspaces` are not
+# ported yet; the call sites that need them are marked with FLAG comments in
+# src/index.rs.
+
+[dependencies]
+libnthproclog = { path = "../libnthproclog" }
+libnthsemver = { path = "../libnthsemver" }
+libnthabbrev = { path = "../libnthabbrev" }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = "2"
+regex = "1"
+url = "2"
+libc = "0.2"
+base64 = "0.22"

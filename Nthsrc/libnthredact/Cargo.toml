@@ -1,0 +1,12 @@
+[package]
+name = "libnthredact"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+regex = "1"
+url = "2"
+
+# Port of `@npmcli/redact@5.x` (lib/index.js, lib/matchers.js and the parts of
+# lib/utils.js those need). lib/server.js and lib/deep-map.js are registry-server
+# concerns and are not used anywhere in `lib/`; they are not ported here.

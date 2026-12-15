@@ -1,0 +1,7 @@
+{
+  "id": "eslint",
+  "version": "managed",
+  "requires": ["node"],
+  "removable": true,
+  "description": "ESLint diagnostics and formatting"
+}

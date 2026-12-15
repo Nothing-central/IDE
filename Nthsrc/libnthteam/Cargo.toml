@@ -1,0 +1,18 @@
+[package]
+name = "libnthteam"
+version = "0.1.0"
+edition = "2021"
+description = "Port of libnpmteam for nth"
+# FLAG: license/authors/repository fields omitted. libnpmteam is ISC; set this
+# to match whatever the sibling crates use once I've seen their Cargo.toml.
+
+[dependencies]
+# `json` feature needed for `.json()` on requests and responses.
+# FLAG: default features pull in native-tls (OpenSSL on Linux). If you want
+# rustls instead:
+#   reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+# `preserve_order` per the handoff spec's rule for serde_json in this workspace.
+serde_json = { version = "1", features = ["preserve_order"] }
+percent-encoding = "2"
+regex = "1"

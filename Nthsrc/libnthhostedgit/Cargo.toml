@@ -1,0 +1,14 @@
+[package]
+name = "libnthhostedgit"
+version = "0.1.0"
+edition = "2021"
+description = "Port of hosted-git-info for nth"
+# FLAG: license/authors/repository omitted, same as the sibling crates.
+# hosted-git-info is ISC.
+
+[dependencies]
+url = "2"
+percent-encoding = "2"
+# FLAG: hosted-git-info has no dependencies of its own; serde_json is here only
+# for `GitHost.from_manifest`, which in JS receives an already-parsed object.
+serde_json = "1"

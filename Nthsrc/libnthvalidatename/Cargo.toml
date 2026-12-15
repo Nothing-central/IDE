@@ -1,0 +1,13 @@
+[package]
+name = "libnthvalidatename"
+version = "0.1.0"
+edition = "2021"
+description = "Port of validate-npm-package-name for nth"
+# FLAG: license/authors/repository omitted, same as the other new crates.
+# validate-npm-package-name is ISC; match the sibling crates once I've seen
+# one of their Cargo.toml files.
+
+[dependencies]
+regex = "1"
+# Parses src/builtin_modules.json (copied unchanged from the JS package).
+serde_json = "1"

@@ -1,0 +1,12 @@
+[package]
+name = "libnthpacklist"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libnthignorewalk = { path = "../libnthignorewalk" }
+libnthpackagejson = { path = "../libnthpackagejson" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = "3"

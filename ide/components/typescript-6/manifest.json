@@ -1,0 +1,7 @@
+{
+  "id": "typescript-6",
+  "version": "6.x",
+  "requires": ["node"],
+  "removable": true,
+  "description": "TypeScript 6 API for tools that require the TypeScript compiler API"
+}

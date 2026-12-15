@@ -1,0 +1,15 @@
+/ide/target/
+/nothing-pm-main/nothing-pm-main/target/
+/tools/python/bin/uv
+/tools/python/bin/uv.exe
+node_modules/
+.next/
+
+# Keep only the Rust port and the IDE in this repository.
+/cli-latest/
+/nothing-pm-main/
+/tools/
+/.freebuff/
+/.github/
+/ide/target/
+/Nthsrc/target/

@@ -1,0 +1,317 @@
+//! Arena-backed dependency tree, inventory, and edge resolution.
+
+use crate::dep_valid::dep_valid;
+use crate::edge::{EdgeData, EdgeError, EdgeId, EdgeType};
+use crate::inventory::Inventory;
+use crate::node::{NodeData, NodeId};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct Tree {
+    pub root: NodeId,
+    pub nodes: Vec<NodeData>,
+    pub edges: Vec<EdgeData>,
+}
+
+impl Tree {
+    pub fn new(root_path: impl AsRef<Path>, package: Map<String, Value>) -> Self {
+        let path = root_path.as_ref().to_path_buf();
+        let realpath = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let name = package
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut root = NodeData::new(NodeId(0), name, String::new(), path, realpath, package);
+        root.dev = false;
+        root.optional = false;
+        root.dev_optional = false;
+        root.peer = false;
+        root.extraneous = false;
+
+        let mut tree = Self {
+            root: NodeId(0),
+            nodes: vec![root],
+            edges: Vec::new(),
+        };
+        tree.rebuild_edges_for(NodeId(0));
+        tree
+    }
+
+    pub fn node(&self, id: NodeId) -> &NodeData {
+        &self.nodes[id.0]
+    }
+
+    pub fn node_mut(&mut self, id: NodeId) -> &mut NodeData {
+        &mut self.nodes[id.0]
+    }
+
+    pub fn edge(&self, id: EdgeId) -> &EdgeData {
+        &self.edges[id.0]
+    }
+
+    pub fn edge_mut(&mut self, id: EdgeId) -> &mut EdgeData {
+        &mut self.edges[id.0]
+    }
+
+    /// Add or replace a child package under `parent_id`'s `node_modules`.
+    pub fn add_child(
+        &mut self,
+        mut parent_id: NodeId,
+        name: &str,
+        package: Map<String, Value>,
+        resolved: Option<String>,
+        integrity: Option<String>,
+    ) -> NodeId {
+        if self.nodes[parent_id.0].is_link {
+            parent_id = self.nodes[parent_id.0].target.unwrap_or(parent_id);
+        }
+        let parent_loc = self.nodes[parent_id.0].location.clone();
+        let parent_path = self.nodes[parent_id.0].path.clone();
+        let location = if parent_loc.is_empty() {
+            format!("node_modules/{name}")
+        } else {
+            format!("{parent_loc}/node_modules/{name}")
+        };
+        let path = parent_path.join("node_modules").join(name);
+        let realpath = path.clone();
+
+        if let Some(&existing_id) = self.nodes[parent_id.0].children.get(name) {
+            let existing = &mut self.nodes[existing_id.0];
+            existing.package = package;
+            existing.pkg_name = existing
+                .package
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| name.to_string());
+            existing.resolved = resolved.or_else(|| {
+                existing
+                    .package
+                    .get("_resolved")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+            existing.integrity = integrity.or_else(|| {
+                existing
+                    .package
+                    .get("_integrity")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+            existing.removed = false;
+            self.rebuild_edges_for(existing_id);
+            return existing_id;
+        }
+
+        let id = NodeId(self.nodes.len());
+        let mut node = NodeData::new(id, name.to_string(), location, path, realpath, package);
+        if resolved.is_some() {
+            node.resolved = resolved;
+        }
+        if integrity.is_some() {
+            node.integrity = integrity;
+        }
+        node.parent = Some(parent_id);
+        self.nodes.push(node);
+        self.nodes[parent_id.0]
+            .children
+            .insert(name.to_string(), id);
+        self.rebuild_edges_for(id);
+        id
+    }
+
+    pub fn add_raw_node(&mut self, mut node: NodeData, parent_id: Option<NodeId>) -> NodeId {
+        let id = NodeId(self.nodes.len());
+        node.id = id;
+        node.parent = parent_id;
+        let name = node.name.clone();
+        self.nodes.push(node);
+        if let Some(pid) = parent_id {
+            self.nodes[pid.0].children.insert(name, id);
+        }
+        self.rebuild_edges_for(id);
+        id
+    }
+
+    pub fn remove_node(&mut self, id: NodeId) {
+        if id == self.root {
+            return;
+        }
+        if let Some(parent_id) = self.nodes[id.0].parent {
+            let name = self.nodes[id.0].name.clone();
+            self.nodes[parent_id.0].children.remove(&name);
+        }
+        let child_ids: Vec<NodeId> = self.nodes[id.0].children.values().copied().collect();
+        for cid in child_ids {
+            self.remove_node(cid);
+        }
+        if let Some(target_id) = self.nodes[id.0].target {
+            self.nodes[target_id.0].links_in.remove(&id);
+        }
+        let links_in: Vec<_> = self.nodes[id.0].links_in.iter().copied().collect();
+        for link_id in links_in {
+            self.set_link_target(link_id, None);
+        }
+        for edge_id in self.nodes[id.0].edges_out.values().copied() {
+            self.edges[edge_id.0].active = false;
+        }
+        self.nodes[id.0].removed = true;
+    }
+
+    /// Rebuild outgoing edges for `node_id` from its `package` manifest.
+    /// Precedence matches Arborist's `Node#loadDeps`: peerDependencies,
+    /// dependencies, optionalDependencies, devDependencies (root only).
+    pub fn rebuild_edges_for(&mut self, node_id: NodeId) {
+        let old_edges: Vec<_> = self.nodes[node_id.0].edges_out.values().copied().collect();
+        for edge_id in old_edges {
+            self.edges[edge_id.0].active = false;
+        }
+        self.nodes[node_id.0].edges_out.clear();
+        if self.nodes[node_id.0].is_link {
+            return;
+        }
+        let pkg = self.nodes[node_id.0].package.clone();
+        let is_root = self.nodes[node_id.0].is_root();
+
+        let mut specs: BTreeMap<String, (String, EdgeType)> = BTreeMap::new();
+
+        let insert_deps =
+            |specs: &mut BTreeMap<String, (String, EdgeType)>, key: &str, edge_type: EdgeType| {
+                if let Some(Value::Object(map)) = pkg.get(key) {
+                    for (name, val) in map {
+                        if let Some(spec) = val.as_str() {
+                            specs.insert(name.clone(), (spec.to_string(), edge_type));
+                        }
+                    }
+                }
+            };
+
+        if is_root {
+            insert_deps(&mut specs, "devDependencies", EdgeType::Dev);
+        }
+
+        // Handle peerDependencies + peerDependenciesMeta.{name}.optional
+        if let Some(Value::Object(peers)) = pkg.get("peerDependencies") {
+            let meta = pkg.get("peerDependenciesMeta").and_then(Value::as_object);
+            for (name, val) in peers {
+                if let Some(spec) = val.as_str() {
+                    let is_opt = meta
+                        .and_then(|m| m.get(name))
+                        .and_then(Value::as_object)
+                        .and_then(|o| o.get("optional"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let et = if is_opt {
+                        EdgeType::PeerOptional
+                    } else {
+                        EdgeType::Peer
+                    };
+                    specs.insert(name.clone(), (spec.to_string(), et));
+                }
+            }
+        }
+
+        insert_deps(&mut specs, "dependencies", EdgeType::Prod);
+        insert_deps(&mut specs, "optionalDependencies", EdgeType::Optional);
+
+        for (name, (spec, edge_type)) in specs {
+            let edge_id = EdgeId(self.edges.len());
+            self.edges.push(EdgeData::new(
+                edge_id,
+                node_id,
+                name.clone(),
+                spec,
+                edge_type,
+                None,
+            ));
+            self.nodes[node_id.0].edges_out.insert(name, edge_id);
+        }
+    }
+
+    /// Resolve every edge's `to` pointer and `error` status by walking up the
+    /// `parent` chain from `edge.from`.
+    pub fn resolve_all_edges(&mut self) {
+        for node in &mut self.nodes {
+            node.edges_in.clear();
+        }
+        let edge_count = self.edges.len();
+        for idx in 0..edge_count {
+            if !self.edges[idx].active {
+                continue;
+            }
+            let from_id = self.edges[idx].from;
+            if self.nodes[from_id.0].removed {
+                self.edges[idx].to = None;
+                self.edges[idx].error = None;
+                continue;
+            }
+            let name = self.edges[idx].name.clone();
+            let spec = self.edges[idx].spec.clone();
+            let accept = self.edges[idx].accept.clone();
+            self.edges[idx].to = None;
+            self.edges[idx].error = None;
+
+            let mut cur = Some(from_id);
+            let mut found = None;
+            while let Some(cid) = cur {
+                if let Some(&target_id) = self.nodes[cid.0].children.get(&name) {
+                    if !self.nodes[target_id.0].removed {
+                        found = Some(target_id);
+                        break;
+                    }
+                }
+                cur = self.nodes[cid.0].parent.or(self.nodes[cid.0].fs_parent);
+            }
+
+            if let Some(target_id) = found {
+                let valid = dep_valid(
+                    &self.nodes[target_id.0],
+                    &spec,
+                    accept.as_deref(),
+                    &self.nodes[from_id.0],
+                );
+                self.edges[idx].to = Some(target_id);
+                self.edges[idx].error = if valid {
+                    None
+                } else {
+                    Some(EdgeError::Invalid)
+                };
+                self.nodes[target_id.0].edges_in.push(EdgeId(idx));
+            } else {
+                self.edges[idx].to = None;
+                self.edges[idx].error = Some(EdgeError::Missing);
+            }
+        }
+    }
+
+    /// All active (non-removed) nodes keyed by `location`.
+    pub fn by_location(&self) -> BTreeMap<String, NodeId> {
+        let mut out = BTreeMap::new();
+        for node in &self.nodes {
+            if !node.removed {
+                out.insert(node.location.clone(), node.id);
+            }
+        }
+        out
+    }
+
+    /// Build an Arborist-style inventory snapshot of all active nodes.
+    pub fn inventory(&self) -> Inventory {
+        Inventory::from_nodes(self.nodes.iter())
+    }
+
+    /// Find the root-level or ancestor node for `location` if present.
+    pub fn find_by_location(&self, location: &str) -> Option<NodeId> {
+        self.nodes
+            .iter()
+            .find(|n| !n.removed && n.location == location)
+            .map(|n| n.id)
+    }
+
+    pub fn root_path(&self) -> &PathBuf {
+        &self.nodes[self.root.0].path
+    }
+}

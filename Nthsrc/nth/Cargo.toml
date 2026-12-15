@@ -1,0 +1,32 @@
+[package]
+name = "nth"
+version = "0.1.0"
+edition = "2021"
+description = "nth: an embeddable npm-compatible package manager for Rust, without a JavaScript runtime"
+license = "MIT"
+
+[dependencies]
+libnthversion = { path = "../libnthversion" }
+libnthconfig = { path = "../libnthconfig" }
+libnthfetch = { path = "../libnthfetch" }
+libnthsemver = { path = "../libnthsemver" }
+libc = "0.2"
+libnthgit = { path = "../libnthgit" }
+libnthabbrev = { path = "../libnthabbrev" }
+libntharborist = { path = "../libntharborist" }
+libnthpackagejson = { path = "../libnthpackagejson" }
+libnthredact = { path = "../libnthredact" }
+libnthproclog = { path = "../libnthproclog" }
+libnthchalk = { path = "../libnthchalk" }
+libnthnpkgarg = { path = "../libnthnpkgarg" }
+libnthpacote = { path = "../libnthpacote" }
+libnthpack = { path = "../libnthpack" }
+libnthssri = { path = "../libnthssri" }
+libnthtar = { path = "../libnthtar" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+libnthtar = { path = "../libnthtar" }
+tempfile = "3"

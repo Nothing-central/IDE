@@ -1,0 +1,6 @@
+{
+  "id": "full-offline",
+  "description": "Offline installer with all web tooling and the template package cache.",
+  "included_components": ["core", "node", "typescript-7", "typescript-6", "eslint"],
+  "include_template_package_cache": true
+}

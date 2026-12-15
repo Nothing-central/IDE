@@ -1,0 +1,488 @@
+//! Port of `@npmcli/arborist/lib/arborist/reify.js` (hoisted install pass).
+//!
+//! FLAG: this applies a basic hoisted-tree diff by removing obsolete package
+//! directories, extracting changed package tarballs, linking bins, running
+//! preinstall/install/postinstall scripts and writing `package-lock.json`.
+//! Rollback/retirement, hidden lockfiles, bundle handling, patches,
+//! linked-store installs, auditing, and workspace filtering are not
+//! implemented. `package.json` itself is saved by the `install` command, not
+//! here. Filesystem mutation uses synchronous `std::fs` calls.
+
+use crate::bin_links::link_bins;
+use crate::build_ideal_tree::{
+    build_ideal_tree_with_options, BuildIdealTreeError, IdealTreeOptions,
+};
+use crate::load_actual::{load_actual, LoadActualError};
+use crate::node::{NodeData, NodeId};
+use crate::shrinkwrap::{
+    save_lockfile, update_root_specs, SaveSpecOptions, ShrinkwrapError,
+};
+use crate::tree::Tree;
+use libnthpacote::extract;
+use libnthpacote::fetcher::Opts as PacoteOpts;
+use libnthrunscript::{run_script, RunScriptOptions, StdioMode};
+use serde_json::Value;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct ReifyOptions {
+    pub dry_run: bool,
+    pub package_lock_only: bool,
+    pub ignore_scripts: bool,
+    pub foreground_scripts: bool,
+    /// `bin-links` config, default true.
+    pub bin_links: bool,
+    /// `package-lock` config, default true.
+    pub save_lockfile: bool,
+    pub lockfile_version: u64,
+    /// `options.add` — package specs to add to the root manifest.
+    pub add: Vec<String>,
+    /// `options.rm` — package names to remove from the root manifest.
+    pub remove: Vec<String>,
+    /// When set, rewrite the root specs for `add` requests before saving.
+    pub save_spec: Option<SaveSpecOptions>,
+}
+
+impl Default for ReifyOptions {
+    fn default() -> Self {
+        Self {
+            dry_run: false,
+            package_lock_only: false,
+            ignore_scripts: false,
+            foreground_scripts: false,
+            bin_links: true,
+            save_lockfile: true,
+            lockfile_version: crate::shrinkwrap::DEFAULT_LOCKFILE_VERSION,
+            add: Vec::new(),
+            remove: Vec::new(),
+            save_spec: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffAction {
+    Add,
+    Change,
+    Remove,
+}
+
+/// One entry of `arborist.diff`, for `reify-output`.
+#[derive(Debug, Clone)]
+pub struct DiffEntry {
+    pub action: DiffAction,
+    pub name: String,
+    pub from_version: Option<String>,
+    pub to_version: Option<String>,
+}
+
+/// What `reify` did, for `reify-finish` output.
+#[derive(Debug)]
+pub struct ReifyResult {
+    pub tree: Tree,
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+    pub diff: Vec<DiffEntry>,
+}
+
+#[derive(Debug)]
+pub enum ReifyError {
+    Load(String),
+    Fetch(String),
+    Io { path: PathBuf, message: String },
+    Script(String),
+    InvalidNode(String),
+}
+
+impl fmt::Display for ReifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Load(message) | Self::Fetch(message) | Self::Script(message) => {
+                f.write_str(message)
+            }
+            Self::Io { path, message } => write!(f, "{}: {message}", path.display()),
+            Self::InvalidNode(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ReifyError {}
+
+/// Build and apply an ideal tree to the project's `node_modules` directory.
+pub async fn reify(
+    path: impl AsRef<Path>,
+    pacote_options: PacoteOpts,
+    options: ReifyOptions,
+) -> Result<ReifyResult, ReifyError> {
+    let root_input = path.as_ref().to_path_buf();
+    if !options.dry_run && !options.package_lock_only {
+        fs::create_dir_all(&root_input).map_err(|error| io_error(&root_input, error))?;
+        let modules = root_input.join("node_modules");
+        if fs::symlink_metadata(&modules)
+            .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+        {
+            remove_path(&modules).map_err(|error| io_error(&modules, error))?;
+        }
+        fs::create_dir_all(&modules).map_err(|error| io_error(&modules, error))?;
+    }
+    let root = fs::canonicalize(&root_input).unwrap_or(root_input);
+
+    let ideal_options = IdealTreeOptions {
+        add: options.add.clone(),
+        rm: options.remove.clone(),
+    };
+    let mut ideal = build_ideal_tree_with_options(&root, pacote_options.clone(), &ideal_options)
+        .await
+        .map_err(|error: BuildIdealTreeError| ReifyError::Load(error.to_string()))?;
+    if let Some(save_options) = &options.save_spec {
+        let names: Vec<String> = options
+            .add
+            .iter()
+            .filter_map(|arg| {
+                libnthnpkgarg::npa(arg, Some(&root))
+                    .ok()
+                    .and_then(|parsed| parsed.name)
+            })
+            .collect();
+        update_root_specs(&mut ideal, &names, save_options);
+    }
+    let actual = load_actual(&root)
+        .await
+        .map_err(|error: LoadActualError| ReifyError::Load(error.to_string()))?;
+
+    let actual_by_location = actual.by_location();
+    let ideal_nodes: Vec<_> = ideal
+        .nodes
+        .iter()
+        .filter(|node| !node.removed && is_installable_node(node, &root))
+        .map(|node| node.id)
+        .collect();
+    let mut changed = Vec::new();
+    for id in &ideal_nodes {
+        let node = ideal.node(*id);
+        let current = actual_by_location.get(&node.location);
+        let unchanged = current.is_some_and(|actual_id| equivalent(actual.node(*actual_id), node));
+        if !unchanged || under_changed_package(&ideal, *id, &changed) {
+            changed.push(*id);
+        }
+    }
+
+    let changed_locations: std::collections::BTreeSet<_> = changed
+        .iter()
+        .map(|id| ideal.node(*id).location.clone())
+        .collect();
+    let mut removals: Vec<_> = actual
+        .nodes
+        .iter()
+        .filter(|node| !node.removed && is_installable_node(node, &root))
+        .filter(|node| {
+            !ideal.find_by_location(&node.location).is_some_and(|id| {
+                !ideal.node(id).removed
+                    && equivalent(node, ideal.node(id))
+                    && !location_under_any(&node.location, &changed_locations)
+            })
+        })
+        .map(|node| {
+            (
+                node.path.clone(),
+                DiffEntry {
+                    action: DiffAction::Remove,
+                    name: node.name.clone(),
+                    from_version: node.version().map(str::to_owned),
+                    to_version: None,
+                },
+            )
+        })
+        .collect();
+    removals.sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
+
+    let mut diff = Vec::new();
+    let mut added = 0usize;
+    let mut changed_only = 0usize;
+    for id in &changed {
+        let node = ideal.node(*id);
+        match actual_by_location.get(&node.location) {
+            Some(actual_id) => {
+                changed_only += 1;
+                diff.push(DiffEntry {
+                    action: DiffAction::Change,
+                    name: node.name.clone(),
+                    from_version: actual.node(*actual_id).version().map(str::to_owned),
+                    to_version: node.version().map(str::to_owned),
+                });
+            }
+            None => {
+                added += 1;
+                diff.push(DiffEntry {
+                    action: DiffAction::Add,
+                    name: node.name.clone(),
+                    from_version: None,
+                    to_version: node.version().map(str::to_owned),
+                });
+            }
+        }
+    }
+    diff.extend(removals.iter().map(|(_, entry)| entry.clone()));
+    let removed = removals.len();
+
+    let write_lockfile = |tree: &Tree| -> Result<(), ReifyError> {
+        if !options.save_lockfile {
+            return Ok(());
+        }
+        save_lockfile(tree, options.lockfile_version)
+            .map(|_| ())
+            .map_err(|error: ShrinkwrapError| ReifyError::Io {
+                path: tree.root_path().join("package-lock.json"),
+                message: error.to_string(),
+            })
+    };
+
+    if options.dry_run {
+        return Ok(ReifyResult {
+            tree: ideal,
+            added,
+            removed,
+            changed: changed_only,
+            diff,
+        });
+    }
+    if options.package_lock_only {
+        write_lockfile(&ideal)?;
+        return Ok(ReifyResult {
+            tree: ideal,
+            added,
+            removed,
+            changed: changed_only,
+            diff,
+        });
+    }
+
+    for (remove, _) in &removals {
+        remove_path(remove).map_err(|error| io_error(remove, error))?;
+    }
+
+    changed.sort_by_key(|id| ideal.node(*id).location.matches('/').count());
+    for id in &changed {
+        let node = ideal.node(*id);
+        if node.is_link {
+            create_link(node).map_err(|error| io_error(&node.path, error))?;
+        } else {
+            extract_node(node, &pacote_options, &root).await?;
+        }
+    }
+
+    // `rebuild()` links bins before the install scripts run.
+    if options.bin_links {
+        let mut bins: Vec<&NodeData> = ideal_nodes
+            .iter()
+            .map(|id| ideal.node(*id))
+            .collect();
+        bins.sort_by_key(|node| node.location.matches('/').count());
+        for node in bins {
+            link_bins(
+                &node.package,
+                &node.path,
+                false,
+                false,
+                false,
+            )
+            .map_err(|error| io_error(&node.path, error))?;
+        }
+    }
+
+    if !options.ignore_scripts && !pacote_options.ignore_scripts {
+        let mut scripts = changed.clone();
+        scripts.sort_by_key(|id| std::cmp::Reverse(ideal.node(*id).location.matches('/').count()));
+        for id in scripts {
+            let node = ideal.node(id);
+            if node.is_link {
+                continue;
+            }
+            run_lifecycle(
+                node,
+                options.foreground_scripts,
+                pacote_options.script_shell.clone(),
+            )
+            .await?;
+        }
+    }
+
+    write_lockfile(&ideal)?;
+
+    Ok(ReifyResult {
+        tree: ideal,
+        added,
+        removed,
+        changed: changed_only,
+        diff,
+    })
+}
+
+fn is_installed_location(location: &str) -> bool {
+    location.starts_with("node_modules/") || location.contains("/node_modules/")
+}
+
+fn is_installable_node(node: &NodeData, root: &Path) -> bool {
+    is_installed_location(&node.location) && node.path.starts_with(root)
+}
+
+fn equivalent(actual: &NodeData, ideal: &NodeData) -> bool {
+    if actual.name != ideal.name || actual.is_link != ideal.is_link {
+        return false;
+    }
+    if actual.is_link {
+        return actual.realpath == ideal.realpath;
+    }
+    if let (Some(a), Some(b)) = (&actual.integrity, &ideal.integrity) {
+        return a == b;
+    }
+    if let (Some(a), Some(b)) = (&actual.resolved, &ideal.resolved) {
+        return a == b;
+    }
+    actual.pkg_name == ideal.pkg_name
+        && actual.version().is_some()
+        && actual.version() == ideal.version()
+}
+
+fn under_changed_package(tree: &Tree, id: NodeId, changed: &[NodeId]) -> bool {
+    let path = &tree.node(id).path;
+    changed.iter().any(|parent| {
+        let parent_path = &tree.node(*parent).path;
+        parent_path != path && path.starts_with(parent_path)
+    })
+}
+
+fn location_under_any(location: &str, changed: &std::collections::BTreeSet<String>) -> bool {
+    changed.iter().any(|parent| {
+        location != parent
+            && location.starts_with(parent)
+            && location.as_bytes().get(parent.len()) == Some(&b'/')
+    })
+}
+
+async fn extract_node(
+    node: &NodeData,
+    options: &PacoteOpts,
+    root: &Path,
+) -> Result<(), ReifyError> {
+    let spec = if let Some(resolved) = node.resolved.as_deref() {
+        // `file:` resolutions are stored relative to the project root; make
+        // them absolute so they resolve from any depth.
+        match resolved.strip_prefix("file:") {
+            Some(path) if !std::path::Path::new(path).is_absolute() => {
+                format!("file:{}", root.join(path).display())
+            }
+            _ => resolved.to_owned(),
+        }
+    } else if let Some(version) = node.version() {
+        format!("{}@{version}", node.pkg_name)
+    } else {
+        return Err(ReifyError::InvalidNode(format!(
+            "cannot reify {}: no resolved spec or package version",
+            node.location
+        )));
+    };
+    let mut fetch_options = options.clone();
+    fetch_options.where_ = Some(node.path.clone());
+    fetch_options.resolved = node.resolved.clone();
+    fetch_options.integrity = node.integrity.clone();
+    extract(&spec, &node.path, fetch_options)
+        .await
+        .map_err(|error| ReifyError::Fetch(error.to_string()))
+}
+
+fn create_link(node: &NodeData) -> std::io::Result<()> {
+    let parent = node.path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    remove_path(&node.path)?;
+    let target = if node
+        .resolved
+        .as_deref()
+        .is_some_and(|resolved| resolved.starts_with("file:"))
+    {
+        relative_path(parent, &node.realpath).unwrap_or_else(|| node.realpath.clone())
+    } else {
+        node.realpath.clone()
+    };
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, &node.path)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, &node.path)
+    }
+}
+
+fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if from
+        .first()
+        .is_some_and(|c| matches!(c, std::path::Component::Prefix(_)))
+        != to
+            .first()
+            .is_some_and(|c| matches!(c, std::path::Component::Prefix(_)))
+    {
+        return None;
+    }
+    let mut result = PathBuf::new();
+    for _ in &from[common..] {
+        result.push("..");
+    }
+    for component in &to[common..] {
+        result.push(component.as_os_str());
+    }
+    Some(result)
+}
+
+fn remove_path(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || metadata.is_file() => {
+            fs::remove_file(path)
+        }
+        Ok(_) => fs::remove_dir_all(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+async fn run_lifecycle(
+    node: &NodeData,
+    foreground: bool,
+    script_shell: Option<String>,
+) -> Result<(), ReifyError> {
+    let Some(scripts) = node.package.get("scripts").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for event in ["preinstall", "install", "postinstall"] {
+        if !scripts.get(event).is_some_and(Value::is_string) {
+            continue;
+        }
+        let options = RunScriptOptions {
+            event: event.to_owned(),
+            path: node.path.to_string_lossy().into_owned(),
+            pkg: Some(Value::Object(node.package.clone())),
+            script_shell: script_shell.clone(),
+            stdio: if foreground {
+                StdioMode::Inherit
+            } else {
+                StdioMode::Pipe
+            },
+            ..RunScriptOptions::default()
+        };
+        run_script(options).await.map_err(ReifyError::Script)?;
+    }
+    Ok(())
+}
+
+fn io_error(path: &Path, error: std::io::Error) -> ReifyError {
+    ReifyError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    }
+}

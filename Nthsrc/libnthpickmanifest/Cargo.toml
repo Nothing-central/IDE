@@ -1,0 +1,10 @@
+[package]
+name = "libnthpickmanifest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libnthinstallchecks = { path = "../libnthinstallchecks" }
+libnthnpkgarg = { path = "../libnthnpkgarg" }
+libnthsemver = { path = "../libnthsemver" }
+serde_json = { version = "1", features = ["preserve_order"] }

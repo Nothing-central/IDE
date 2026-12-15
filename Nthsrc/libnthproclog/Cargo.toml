@@ -1,0 +1,13 @@
+[package]
+name = "libnthproclog"
+version = "0.1.0"
+edition = "2021"
+
+# Port of `proc-log@7.x` (node_modules/proc-log/lib/index.js).
+#
+# Rust has no `process.emit` and no `Symbol`-keyed argument property, so the
+# event objects here are structs (`Emission` / `Meta`) instead of variadic JS
+# arguments. See src/lib.rs for the exact mapping.
+
+[dependencies]
+serde_json = "1"

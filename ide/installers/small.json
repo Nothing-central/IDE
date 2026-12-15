@@ -1,0 +1,6 @@
+{
+  "id": "small",
+  "description": "Installs the IDE core. Tool components are offered on first use.",
+  "included_components": ["core"],
+  "download_components_later": ["node", "typescript-7", "typescript-6", "eslint"]
+}

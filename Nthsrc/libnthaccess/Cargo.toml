@@ -1,0 +1,14 @@
+[package]
+name = "libnthaccess"
+version = "0.1.0"
+edition = "2021"
+description = "Port of libnpmaccess for nth"
+# FLAG: license/authors/repository omitted, same as the sibling crates.
+# libnpmaccess is ISC.
+
+[dependencies]
+libnthfetch = { path = "../libnthfetch" }
+libnthnpkgarg = { path = "../libnthnpkgarg" }
+percent-encoding = "2"
+# `preserve_order` per the handoff spec's rule for serde_json in this workspace.
+serde_json = { version = "1", features = ["preserve_order"] }

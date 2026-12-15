@@ -1,0 +1,7 @@
+[package]
+name = "libnthabbrev"
+version = "0.1.0"
+edition = "2021"
+
+# Port of `abbrev@5.x` as installed in cli-latest/node_modules/abbrev.
+# No dependencies in JS and none here.

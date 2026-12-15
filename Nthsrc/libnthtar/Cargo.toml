@@ -1,0 +1,11 @@
+[package]
+name = "libnthtar"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+flate2 = "1"
+tar = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

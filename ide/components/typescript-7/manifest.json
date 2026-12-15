@@ -1,0 +1,7 @@
+{
+  "id": "typescript-7",
+  "version": "7.x",
+  "requires": ["node"],
+  "removable": true,
+  "description": "TypeScript 7 language server (tsc --lsp --stdio)"
+}

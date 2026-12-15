@@ -1,0 +1,584 @@
+//! Port of `pacote/lib/fetcher.js` — the shared fetcher base.
+
+use crate::{PacoteError, Result};
+use libnthcacache::put::PutOpts;
+use libnthcacache::{get, put};
+use libnthinstalledcontents::{installed_package_contents, ContentsOpts};
+use libnthnpkgarg::{Spec, SpecType};
+use libnthpackagejson::{NormalizeOpts, PackageJson};
+use libnthssri::{check_data, parse, CheckOpts, Integrity, ParseOpts};
+use libnthtar::{extract, ExtractOptions};
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub type Manifest = Map<String, Value>;
+
+/// The pacote options. A subset of the JS options object: the keys the
+/// non-Arborist fetchers read.
+#[derive(Clone)]
+pub struct Opts {
+    pub where_: Option<PathBuf>,
+    pub cache: PathBuf,
+    pub registry: Option<String>,
+    pub integrity: Option<String>,
+    pub resolved: Option<String>,
+    pub prefer_offline: bool,
+    pub prefer_online: bool,
+    pub offline: bool,
+    pub before: Option<String>,
+    pub full_metadata: bool,
+    pub full_read_json: bool,
+    pub default_tag: String,
+    pub user_agent: Option<String>,
+    pub headers: Vec<(String, String)>,
+    pub fmode: u32,
+    pub dmode: u32,
+    pub umask: u32,
+    pub allow_git_ignore: bool,
+    /// `opts.verifySignatures`. npm only sets this to `true` for `npm audit
+    /// signatures` (`lib/utils/verify-signatures.js`); everywhere else the
+    /// option is absent, so pacote sees `undefined` and skips verification.
+    /// The default here is `false` to match that.
+    pub verify_signatures: bool,
+    /// `opts.verifyAttestations`, same as above.
+    pub verify_attestations: bool,
+    /// `opts.replaceRegistryHost`, default `registry.npmjs.org`.
+    pub replace_registry_host: String,
+    /// A shared `opts.packumentCache` (`Map` in JS).
+    pub packument_cache: Option<std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>>,
+    pub timeout: Duration,
+    pub fetch: libnthfetch::FetchOpts,
+    pub ignore_scripts: bool,
+    pub foreground_scripts: bool,
+    pub script_shell: Option<String>,
+    pub prefix: Option<PathBuf>,
+    pub workspaces: Option<Vec<PathBuf>>,
+    pub global_ignore_file: Option<PathBuf>,
+    pub tree: Option<libnthpacklist::Tree>,
+    pub no_git_rev_cache: bool,
+    pub git_shallow: Option<bool>,
+    pub npm_bin: Option<String>,
+    pub npm_install_cmd: Option<Vec<String>>,
+    pub npm_cli_config: Option<Vec<String>>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        let cache = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".npm/_cacache");
+        Self {
+            where_: None,
+            cache,
+            registry: None,
+            integrity: None,
+            resolved: None,
+            prefer_offline: false,
+            prefer_online: false,
+            offline: false,
+            before: None,
+            full_metadata: false,
+            full_read_json: false,
+            default_tag: "latest".to_string(),
+            user_agent: None,
+            headers: Vec::new(),
+            fmode: 0o666,
+            dmode: 0o777,
+            umask: 0,
+            allow_git_ignore: false,
+            verify_signatures: false,
+            verify_attestations: false,
+            replace_registry_host: "registry.npmjs.org".to_string(),
+            packument_cache: None,
+            timeout: Duration::from_secs(300),
+            fetch: libnthfetch::FetchOpts::default(),
+            ignore_scripts: false,
+            foreground_scripts: false,
+            script_shell: None,
+            prefix: None,
+            workspaces: None,
+            global_ignore_file: None,
+            tree: None,
+            no_git_rev_cache: false,
+            git_shallow: None,
+            npm_bin: None,
+            npm_install_cmd: None,
+            npm_cli_config: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Directory,
+    Git,
+    Remote,
+    Registry,
+}
+
+#[derive(Debug, Clone)]
+pub struct Tarball {
+    pub data: Vec<u8>,
+    pub integrity: Option<String>,
+    pub resolved: Option<String>,
+    pub from: String,
+}
+
+pub struct Fetcher {
+    pub spec: Spec,
+    pub opts: Opts,
+    pub kind: Kind,
+    pub resolved: Option<String>,
+    pub resolved_sha: String,
+    pub integrity: Option<Integrity>,
+    pub package: Option<Manifest>,
+    pub from: String,
+    pub packument_cache: HashMap<String, Value>,
+}
+
+fn map_of(value: &Value) -> Option<Manifest> {
+    value.as_object().cloned()
+}
+
+impl Fetcher {
+    pub fn new(spec: Spec, opts: Opts) -> Result<Self> {
+        let kind = match spec.type_ {
+            Some(SpecType::File) => Kind::File,
+            Some(SpecType::Directory) => Kind::Directory,
+            Some(SpecType::Git) => Kind::Git,
+            Some(SpecType::Remote) => Kind::Remote,
+            Some(SpecType::Version) | Some(SpecType::Range) | Some(SpecType::Tag) => Kind::Registry,
+            Some(SpecType::Alias) | None => {
+                return Err(PacoteError::Spec("unknown spec type".to_string()))
+            }
+        };
+
+        // `this.fullMetadata = this.before ? true : !!opts.fullMetadata`
+        let mut opts = opts;
+        if opts.before.is_some() {
+            opts.full_metadata = true;
+        }
+        if kind == Kind::Git {
+            // we never want to compare integrity for git dependencies: npm/rfcs#525
+            opts.integrity = None;
+        }
+
+        let mut from = if spec.registry == Some(true) {
+            format!(
+                "{}@{}",
+                spec.name.clone().unwrap_or_default(),
+                spec.raw_spec.clone().unwrap_or_default()
+            )
+        } else {
+            spec.to_string_js()
+        };
+
+        let mut resolved_sha = String::new();
+        let mut resolved = opts.resolved.clone();
+        if kind == Kind::Git {
+            if let Some(hosted) = &spec.hosted {
+                if let Some(shortcut) = hosted.shortcut(&libnthhostedgit::FillOpts {
+                    no_committish: Some(false),
+                    ..Default::default()
+                }) {
+                    from = shortcut;
+                }
+            }
+            if let Some(committish) = &spec.git_committish {
+                if crate::git::is_git_hash(committish) {
+                    resolved_sha = committish.clone();
+                    resolved = if let Some(hosted) = &spec.hosted {
+                        crate::git::repo_url(
+                            hosted,
+                            &libnthhostedgit::FillOpts {
+                                no_committish: Some(false),
+                                ..Default::default()
+                            },
+                        )
+                    } else {
+                        spec.raw_spec.clone()
+                    };
+                }
+            }
+        }
+
+        let integrity = opts
+            .integrity
+            .as_deref()
+            .and_then(|sri| parse(sri, &ParseOpts::default()));
+
+        let mut fetcher = Self {
+            spec,
+            opts,
+            kind,
+            resolved,
+            resolved_sha,
+            integrity,
+            package: None,
+            from,
+            packument_cache: HashMap::new(),
+        };
+        if fetcher.resolved.is_none() && matches!(fetcher.kind, Kind::File | Kind::Directory) {
+            fetcher.resolved = fetcher.spec.fetch_spec.clone();
+        }
+        Ok(fetcher)
+    }
+
+    pub fn integrity_string(&self) -> Option<String> {
+        self.integrity.as_ref().map(|i| i.to_string())
+    }
+
+    /// Merge `dist.integrity` (or `dist.shasum`) into `this.integrity`.
+    ///
+    /// JS first refreshes `this.integrity` from the manifest and only fails if
+    /// the two have an algorithm in common and disagree; otherwise it merges.
+    pub fn apply_dist_integrity(&mut self, dist: &Map<String, Value>) -> Result<()> {
+        let dist_integrity = dist
+            .get("integrity")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                dist.get("shasum")
+                    .and_then(Value::as_str)
+                    .and_then(|hex| libnthssri::from_hex(hex, "sha1", &ParseOpts::default()))
+                    .map(|sri| sri.to_string())
+            });
+        let Some(dist_sri) = dist_integrity else {
+            return Ok(());
+        };
+        if let Some(current) = self.integrity.clone() {
+            if current.matches(&dist_sri, &Default::default()).is_none() {
+                let incoming = parse(&dist_sri, &ParseOpts::default());
+                for algorithm in current.hashes.keys() {
+                    if incoming
+                        .as_ref()
+                        .is_some_and(|sri| sri.hashes.contains_key(algorithm))
+                    {
+                        return Err(PacoteError::Integrity {
+                            expected: current.to_string(),
+                            message: format!(
+                                "Integrity checksum failed when using {algorithm}: wanted {current} but got {dist_sri}."
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        let mut merged = self.integrity.clone().unwrap_or_default();
+        merged
+            .merge(&dist_sri, &ParseOpts::default())
+            .map_err(|err| PacoteError::Integrity {
+                expected: dist_sri.clone(),
+                message: err.message,
+            })?;
+        self.integrity = Some(merged);
+        Ok(())
+    }
+
+    pub fn pick_integrity_algorithm(&self) -> String {
+        self.integrity
+            .as_ref()
+            .and_then(|i| i.pick_algorithm(&Default::default(), &[]))
+            .unwrap_or_else(|| "sha512".to_string())
+    }
+
+    pub async fn resolve(&mut self) -> Result<String> {
+        if let Some(resolved) = &self.resolved {
+            return Ok(resolved.clone());
+        }
+        match self.kind {
+            Kind::Registry => crate::registry::resolve(self).await,
+            Kind::Git => crate::git::resolve(self).await,
+            Kind::File | Kind::Directory | Kind::Remote => {
+                // Boxed: `manifest` -> `extract` -> `tarball` -> `resolve` is a
+                // cycle in the future type even though the runtime path stops
+                // at `Kind::Registry` inside `tarball`.
+                Box::pin(self.manifest()).await?;
+                self.resolved
+                    .clone()
+                    .ok_or_else(|| PacoteError::Spec("no resolved path or URL".to_string()))
+            }
+        }
+    }
+
+    pub async fn packument(&mut self) -> Result<Value> {
+        match self.kind {
+            Kind::Registry => crate::registry::packument(self).await,
+            Kind::File | Kind::Directory | Kind::Git | Kind::Remote => {
+                crate::file::packument(self).await
+            }
+        }
+    }
+
+    pub async fn manifest(&mut self) -> Result<Manifest> {
+        if let Some(pkg) = &self.package {
+            return Ok(pkg.clone());
+        }
+        match self.kind {
+            Kind::Registry => crate::registry::manifest(self).await,
+            Kind::Directory => crate::dir::manifest(self).await,
+            Kind::Git => crate::git::manifest(self).await,
+            Kind::File | Kind::Remote => crate::file::manifest(self).await,
+        }
+    }
+
+    /// `tarballStream` with the cache/verify/retry logic from the base class.
+    pub async fn tarball(&mut self) -> Result<Tarball> {
+        if !self.opts.prefer_online {
+            if let (Some(integrity), Some(_resolved)) =
+                (self.integrity_string(), self.resolved.clone())
+            {
+                if let Ok(data) = get::by_digest(
+                    &self.opts.cache,
+                    &integrity,
+                    &get::GetOpts {
+                        integrity: None,
+                        size: None,
+                        memoize: false,
+                    },
+                ) {
+                    return Ok(Tarball {
+                        data,
+                        integrity: Some(integrity),
+                        resolved: self.resolved.clone(),
+                        from: self.from.clone(),
+                    });
+                }
+            }
+        }
+
+        if self.kind == Kind::Registry && self.resolved.is_none() {
+            self.resolve().await?;
+        }
+
+        // `promiseRetry(..., { retries: 1, minTimeout: 0, maxTimeout: 0 })`
+        let mut last_error = None;
+        for attempt in 0..2 {
+            let data = match self.kind {
+                Kind::File => crate::file::tarball_data(self),
+                Kind::Directory => crate::dir::tarball_data(self).await,
+                Kind::Git => crate::git::tarball_data(self).await,
+                Kind::Remote => crate::remote::tarball_data(self).await,
+                Kind::Registry => crate::registry::tarball_data(self).await,
+            };
+            match data {
+                Ok(data) => {
+                    if let Some(integrity) = self.integrity_string() {
+                        let opts = CheckOpts {
+                            error: true,
+                            ..Default::default()
+                        };
+                        match check_data(&data, Some(&integrity), &opts) {
+                            Ok(Some(_)) => {}
+                            Ok(None) => {
+                                return Err(PacoteError::Integrity {
+                                    expected: integrity,
+                                    message: "integrity check failed".to_string(),
+                                })
+                            }
+                            Err(err) => {
+                                if attempt == 0 {
+                                    let _ = libnthcacache::rm_content(&self.opts.cache, &integrity);
+                                }
+                                return Err(PacoteError::Integrity {
+                                    expected: integrity,
+                                    message: err.message,
+                                });
+                            }
+                        }
+                    }
+
+                    // npm records the sha512 of every tarball it reads. For a
+                    // local file there is no `dist` metadata, so the hash is
+                    // the only source of a lockfile `integrity`.
+                    if self.integrity.is_none() {
+                        self.integrity = Some(libnthssri::from_data(&data, &["sha512"], &[]));
+                    }
+
+                    // FLAG: JS does not cache remote/git fetches in pacote's
+                    // cache (`cacheFetches` is false); make-fetch-happen does
+                    // it instead. This port writes every fetched body here.
+                    let mut stored_integrity = self.integrity_string();
+                    if !self.opts.offline {
+                        let put_opts = PutOpts {
+                            integrity: stored_integrity.clone(),
+                            algorithms: vec![self.pick_integrity_algorithm()],
+                            // FLAG: keep the tarball content, drop the index
+                            // entry's time precision to whole seconds like JS.
+                            time: None,
+                            ..Default::default()
+                        };
+                        match put::put(
+                            &self.opts.cache,
+                            &format!("pacote:tarball:{}", self.from),
+                            &data,
+                            &put_opts,
+                        ) {
+                            Ok(integrity) => stored_integrity = Some(integrity.to_string()),
+                            Err(_) => {}
+                        }
+                    }
+
+                    return Ok(Tarball {
+                        data,
+                        integrity: stored_integrity,
+                        resolved: self.resolved.clone(),
+                        from: self.from.clone(),
+                    });
+                }
+                Err(err) => {
+                    last_error = Some(err);
+                    let _ = attempt;
+                }
+            }
+        }
+        Err(last_error.unwrap())
+    }
+
+    /// `tarballFile(dest)`
+    pub async fn tarball_file(&mut self, dest: &Path) -> Result<()> {
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tarball = self.tarball().await?;
+        std::fs::write(dest, tarball.data)?;
+        Ok(())
+    }
+
+    /// `extract(dest)` — empties the destination first, then untars.
+    pub async fn extract(&mut self, dest: &Path) -> Result<()> {
+        empty_dir(dest)?;
+        std::fs::create_dir_all(dest)?;
+        let tarball = self.tarball().await?;
+
+        // JS uses `this.package` only: the manifest is not read from the
+        // destination here. `FileFetcher.extract` chmods bins afterwards.
+        let bins = self.package.as_ref().map(bin_paths).unwrap_or_default();
+        let mut saw_ignores: HashSet<String> = HashSet::new();
+        let allow_git_ignore = self.opts.allow_git_ignore;
+
+        let opts = ExtractOptions {
+            strip: 1,
+            file_mode: self.opts.fmode,
+            dir_mode: self.opts.dmode,
+            umask: self.opts.umask,
+            exec_paths: bins,
+            filter: Some(Box::new(move |entry| {
+                // `/Link$/.test(type)` returns false; anything that is not a
+                // `File$` returns `undefined`, which tar treats as excluded.
+                // Directories are recreated from the file paths.
+                if entry.kind != libnthtar::EntryKind::File {
+                    return false;
+                }
+                let base = entry
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&entry.path)
+                    .to_string();
+                if base == ".npmignore" {
+                    saw_ignores.insert(entry.path.clone());
+                } else if base == ".gitignore" && !allow_git_ignore {
+                    let renamed =
+                        entry.path.trim_end_matches(".gitignore").to_string() + ".npmignore";
+                    if saw_ignores.contains(&renamed) {
+                        return false;
+                    }
+                    entry.path = renamed;
+                }
+                true
+            })),
+        };
+        extract(&tarball.data, dest, opts)?;
+
+        if self.kind == Kind::File && self.package.is_none() {
+            // `FileFetcher.extract`: read the unpacked manifest and make its
+            // bin scripts executable. Best effort, like JS.
+            if let Ok(pkg) = package_json(self, dest) {
+                chmod_bins(&pkg, dest);
+            }
+        }
+        Ok(())
+    }
+
+    /// Run package-json prepare or normalize on an unpacked directory.
+    pub fn read_package_json(&self, dir: &Path) -> Result<Manifest> {
+        crate::fetcher::package_json(self, dir)
+    }
+}
+
+pub(crate) fn package_json(fetcher: &Fetcher, dir: &Path) -> Result<Manifest> {
+    let mut pkg = PackageJson::load(dir, false)?;
+    if fetcher.opts.full_read_json {
+        pkg.prepare(NormalizeOpts::default())?;
+    } else {
+        pkg.normalize(NormalizeOpts::default())?;
+    }
+    pkg.content()
+        .cloned()
+        .ok_or_else(|| PacoteError::Package("no package.json content".to_string()))
+}
+
+fn empty_dir(dest: &Path) -> Result<()> {
+    if !dest.exists() {
+        return Ok(());
+    }
+    let entries = installed_package_contents(dest, &ContentsOpts { depth: 1 });
+    for entry in entries {
+        if entry.is_dir() {
+            let _ = std::fs::remove_dir_all(&entry);
+        } else {
+            let _ = std::fs::remove_file(&entry);
+        }
+    }
+    Ok(())
+}
+
+/// `isPackageBin(manifest, path)` — paths in the unpacked tree have the
+/// tarball's `package/` prefix removed by `strip: 1`, so compare the tail.
+pub(crate) fn bin_paths(manifest: &Manifest) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(Value::Object(bin)) = manifest.get("bin") else {
+        return out;
+    };
+    for value in bin.values() {
+        if let Some(path) = value.as_str() {
+            out.insert(path.trim_start_matches("./").to_string());
+        }
+    }
+    out
+}
+
+/// `#exeBins(pkg, dest)` — best effort `mode |= 0o111` on each bin script.
+fn chmod_bins(manifest: &Manifest, dest: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(Value::Object(bin)) = manifest.get("bin") else {
+            return;
+        };
+        for path in bin.values().filter_map(Value::as_str) {
+            let script = dest.join(path);
+            if let Ok(metadata) = std::fs::metadata(&script) {
+                let mode = metadata.permissions().mode();
+                if mode & 0o111 != 0o111 {
+                    let mut permissions = metadata.permissions();
+                    permissions.set_mode(mode | 0o111);
+                    let _ = std::fs::set_permissions(&script, permissions);
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (manifest, dest);
+    }
+}
+
+pub fn map(value: &Value) -> Option<Manifest> {
+    map_of(value)
+}

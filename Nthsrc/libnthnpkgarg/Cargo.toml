@@ -1,0 +1,16 @@
+[package]
+name = "libnthnpkgarg"
+version = "0.1.0"
+edition = "2021"
+description = "Port of npm-package-arg for nth"
+# FLAG: license/authors/repository omitted, same as the sibling crates.
+# npm-package-arg is ISC.
+
+[dependencies]
+libnthhostedgit = { path = "../libnthhostedgit" }
+libnthsemver = { path = "../libnthsemver" }
+libnthvalidatename = { path = "../libnthvalidatename" }
+url = "2"
+percent-encoding = "2"
+# Only for `Spec::to_json` (JS `toJSON`).
+serde_json = { version = "1", features = ["preserve_order"] }

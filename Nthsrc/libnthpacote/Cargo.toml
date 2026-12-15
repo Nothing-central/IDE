@@ -1,0 +1,25 @@
+[package]
+name = "libnthpacote"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libnthcacache = { path = "../libnthcacache" }
+libnthfetch = { path = "../libnthfetch" }
+libnthgit = { path = "../libnthgit" }
+libnthhostedgit = { path = "../libnthhostedgit" }
+libnthinstalledcontents = { path = "../libnthinstalledcontents" }
+libnthnpkgarg = { path = "../libnthnpkgarg" }
+libnthpackagejson = { path = "../libnthpackagejson" }
+libnthpacklist = { path = "../libnthpacklist" }
+libnthpickmanifest = { path = "../libnthpickmanifest" }
+libnthrunscript = { path = "../libnthrunscript" }
+libnthssri = { path = "../libnthssri" }
+libnthtar = { path = "../libnthtar" }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+tokio = { version = "1", features = ["process"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
