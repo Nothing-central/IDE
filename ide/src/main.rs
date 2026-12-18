@@ -1,4 +1,6 @@
 mod app;
+mod lint;
+mod nth_embed;
 mod settings;
 mod theme;
 mod ui;

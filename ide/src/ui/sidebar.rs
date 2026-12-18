@@ -275,44 +275,214 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
 }
 
 fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
-    theme::section_label(ui, "nth · package search");
+    theme::section_label(ui, "nth · npm packages");
     ui.add_space(6.0);
-    ui.add(
-        egui::TextEdit::singleline(&mut app.pkg_query)
-            .hint_text("Package name or Maven coordinate")
-            .desired_width(f32::INFINITY),
+    if !app.settings.nth.enable_auto_sync {
+        ui.label(
+            RichText::new(
+                "nth is off. Enable automatic sync in Settings to search or install npm packages.",
+            )
+            .color(theme::TEXT_MUTED),
+        );
+        return;
+    }
+
+    let snapshot = app.nth_snapshot.clone();
+    let busy = app.nth_busy;
+    ui.label(
+        RichText::new(format!(
+            "{} / {} direct dependencies installed",
+            snapshot.installed_count(),
+            snapshot.dependencies.len()
+        ))
+        .small()
+        .color(if snapshot.is_synced() {
+            theme::OK
+        } else {
+            theme::TEXT_MUTED
+        }),
     );
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                snapshot.has_package_json && !busy,
+                egui::Button::new("Sync project"),
+            )
+            .clicked()
+        {
+            app.start_nth_sync("Sync project");
+        }
+        if ui.small_button("Refresh").clicked() {
+            app.refresh_nth_snapshot();
+        }
+    });
+    if let Some(operation) = &app.nth_operation {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(format!("{operation}…"))
+                    .small()
+                    .color(theme::WARN),
+            );
+        });
+    }
+    if let Some(error) = &app.nth_error {
+        ui.label(RichText::new(error).small().color(theme::ERR));
+    } else if let Some(message) = &app.nth_last_message {
+        ui.label(RichText::new(message).small().color(theme::OK));
+    }
+
     ui.add_space(8.0);
-    if app.pkg_query.trim().is_empty() {
-        ui.label(RichText::new("Results stream in here.").color(theme::TEXT_MUTED));
+    theme::section_label(ui, "Dependencies");
+    ui.add_space(4.0);
+    if !snapshot.has_package_json {
+        ui.label(
+            RichText::new("No package.json in this folder.")
+                .small()
+                .color(theme::TEXT_MUTED),
+        );
+    } else if snapshot.dependencies.is_empty() {
+        ui.label(
+            RichText::new("No dependencies in package.json.")
+                .small()
+                .color(theme::TEXT_MUTED),
+        );
     } else {
-        // Mock result card so the layout can be styled. Wire to nth later.
-        egui::Frame::new()
-            .fill(theme::BG_RAISED)
-            .corner_radius(6.0)
-            .inner_margin(10.0)
+        let mut remove: Option<String> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("nth_dependencies")
+            .max_height(180.0)
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new("com.squareup.retrofit2:retrofit")
-                        .strong()
-                        .color(theme::GOLD_BRIGHT),
-                );
-                ui.label(
-                    RichText::new("Type-safe HTTP client for Android and Java")
-                        .small()
-                        .color(theme::TEXT_MUTED),
-                );
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("✅ already in your store")
-                            .small()
-                            .color(theme::OK),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    let _ = ui.button("2.9.0 ▼");
-                    let _ = ui.button("+ Add to project");
-                });
+                for dependency in &snapshot.dependencies {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(&dependency.name)
+                                    .monospace()
+                                    .color(theme::TEXT),
+                            );
+                            let installed =
+                                dependency.installed.as_deref().unwrap_or("not installed");
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} · {installed}",
+                                    dependency.kind, dependency.requirement
+                                ))
+                                .small()
+                                .color(
+                                    if dependency.installed.is_some() {
+                                        theme::TEXT_MUTED
+                                    } else {
+                                        theme::WARN
+                                    },
+                                ),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Remove").small())
+                                .clicked()
+                            {
+                                remove = Some(dependency.name.clone());
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
             });
+        if let Some(name) = remove {
+            app.start_nth_uninstall(name);
+        }
+    }
+
+    ui.add_space(8.0);
+    theme::section_label(ui, "Search npm");
+    ui.add_space(4.0);
+    let mut search = false;
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut app.pkg_query)
+                .hint_text("Package name")
+                .desired_width(f32::INFINITY),
+        );
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            search = true;
+        }
+        if ui
+            .add_enabled(
+                !app.pkg_search_busy && !app.pkg_query.trim().is_empty(),
+                egui::Button::new("Search"),
+            )
+            .clicked()
+        {
+            search = true;
+        }
+    });
+    if search {
+        app.start_nth_search();
+    }
+    if app.pkg_search_busy {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new("Searching npm…")
+                    .small()
+                    .color(theme::TEXT_MUTED),
+            );
+        });
+    }
+    if let Some(error) = &app.pkg_search_error {
+        ui.label(RichText::new(error).small().color(theme::ERR));
+    }
+    if app.pkg_results.is_empty() && !app.pkg_search_busy && app.pkg_search_error.is_none() {
+        ui.label(
+            RichText::new("Search for packages on the public npm registry.")
+                .small()
+                .color(theme::TEXT_MUTED),
+        );
+    }
+    let results = app.pkg_results.clone();
+    let mut add: Option<String> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("nth_search_results")
+        .show(ui, |ui| {
+            for hit in &results {
+                egui::Frame::new()
+                    .fill(theme::BG_RAISED)
+                    .corner_radius(6.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{}@{}", hit.name, hit.version))
+                                .strong()
+                                .color(theme::GOLD_BRIGHT),
+                        );
+                        if !hit.description.is_empty() {
+                            ui.label(
+                                RichText::new(&hit.description)
+                                    .small()
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        }
+                        let already = snapshot
+                            .dependencies
+                            .iter()
+                            .any(|dependency| dependency.name == hit.name);
+                        ui.horizontal(|ui| {
+                            if already {
+                                ui.label(RichText::new("in package.json").small().color(theme::OK));
+                            }
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Add").small())
+                                .clicked()
+                            {
+                                add = Some(format!("{}@{}", hit.name, hit.version));
+                            }
+                        });
+                    });
+            }
+        });
+    if let Some(spec) = add {
+        app.start_nth_install(vec![spec.clone()], &format!("Add {spec}"));
     }
 }

@@ -6,3 +6,4 @@ pub mod nth_toast;
 pub mod settings_window;
 pub mod sidebar;
 pub mod status_bar;
+pub mod top_bar;

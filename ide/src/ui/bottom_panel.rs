@@ -1,30 +1,68 @@
 use crate::app::{BottomTab, IdeApp};
+use crate::lint::Severity;
 use crate::theme;
 use eframe::egui::{self, RichText};
 
 pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
     let resp = egui::Panel::bottom("bottom_panel")
         .default_size(app.settings.layout.bottom_panel_height)
-        .size_range(80.0..=600.0)
-        .frame(egui::Frame::new().fill(theme::BG_PANEL).inner_margin(8.0))
+        .size_range(80.0..=640.0)
+        .frame(
+            egui::Frame::new()
+                .fill(theme::BG_PANEL)
+                .inner_margin(egui::Margin::symmetric(10, 8)),
+        )
         .show(ui, |ui| {
+            let error_count = app
+                .lint_diagnostics
+                .iter()
+                .filter(|item| item.severity == Severity::Error)
+                .count();
+            let warning_count = app.lint_diagnostics.len().saturating_sub(error_count);
             ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (BottomTab::Terminal, "Terminal"),
-                    (BottomTab::Problems, "Problems"),
-                    (BottomTab::Gradle, "Gradle"),
-                    (BottomTab::Logcat, "Logcat"),
-                ] {
+                let problems_label = if app.lint_diagnostics.is_empty() {
+                    "Problems".to_string()
+                } else {
+                    format!("Problems ({})", app.lint_diagnostics.len())
+                };
+                let tabs: [(&str, BottomTab, Option<egui::Color32>); 4] = [
+                    ("Terminal", BottomTab::Terminal, None),
+                    (
+                        &problems_label,
+                        BottomTab::Problems,
+                        if error_count > 0 {
+                            Some(theme::ERR)
+                        } else if warning_count > 0 {
+                            Some(theme::WARN)
+                        } else {
+                            None
+                        },
+                    ),
+                    ("Gradle", BottomTab::Gradle, None),
+                    ("Logcat", BottomTab::Logcat, None),
+                ];
+                for (label, tab, tone) in tabs {
                     let active = app.bottom_tab == tab;
-                    let color = if active {
+                    let color = tone.unwrap_or(if active {
                         theme::GOLD_BRIGHT
                     } else {
                         theme::TEXT_MUTED
-                    };
-                    if ui
-                        .selectable_label(active, RichText::new(label).color(color))
-                        .clicked()
-                    {
+                    });
+                    let response = ui
+                        .add(
+                            egui::Button::new(RichText::new(label).color(color))
+                                .frame(false),
+                        );
+                    if active {
+                        ui.painter().line_segment(
+                            [
+                                response.rect.left_bottom(),
+                                response.rect.right_bottom() + egui::vec2(0.0, 2.0),
+                            ],
+                            egui::Stroke::new(2.0, theme::GOLD),
+                        );
+                    }
+                    if response.clicked() {
                         app.bottom_tab = tab;
                     }
                 }
@@ -37,19 +75,27 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                             .small()
                             .color(theme::TEXT_MUTED),
                     );
-                    egui::ScrollArea::vertical()
-                        .stick_to_bottom(true)
-                        .auto_shrink([false, false])
+                    egui::Frame::new()
+                        .fill(theme::BG_BASE)
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER_SOFT))
+                        .corner_radius(6.0)
+                        .inner_margin(6.0)
                         .show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut app.terminal_output)
-                                    .font(egui::TextStyle::Monospace)
-                                    .desired_width(f32::INFINITY)
-                                    .interactive(false),
-                            );
+                            egui::ScrollArea::vertical()
+                                .stick_to_bottom(true)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut app.terminal_output)
+                                            .font(egui::TextStyle::Monospace)
+                                            .text_color(theme::TEXT_MUTED)
+                                            .desired_width(f32::INFINITY)
+                                            .interactive(false),
+                                    );
+                                });
                         });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("›").monospace().color(theme::GOLD));
+                        ui.label(RichText::new("›").monospace().color(theme::GOLD_BRIGHT));
                         let response = ui.add_enabled(
                             !app.terminal_running,
                             egui::TextEdit::singleline(&mut app.terminal_input)
@@ -75,7 +121,129 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     });
                 }
                 BottomTab::Problems => {
-                    ui.label(RichText::new("No problems detected.").color(theme::OK));
+                    let mut start_project = false;
+                    let mut start_active = false;
+                    let has_active = app.files.get(app.active_file).is_some();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!app.lint_busy && has_active, egui::Button::new("Lint file"))
+                            .on_hover_text("Run project ESLint on the active file")
+                            .clicked()
+                        {
+                            start_active = true;
+                        }
+                        if ui
+                            .add_enabled(!app.lint_busy, egui::Button::new("Lint project"))
+                            .on_hover_text("Run project ESLint on the whole folder")
+                            .clicked()
+                        {
+                            start_project = true;
+                        }
+                        if app.lint_busy {
+                            ui.spinner();
+                            ui.label(RichText::new("ESLint is running…").small().color(theme::WARN));
+                        } else {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{error_count} errors · {warning_count} warnings"
+                                ))
+                                .small()
+                                .color(if error_count > 0 {
+                                    theme::ERR
+                                } else if warning_count > 0 {
+                                    theme::WARN
+                                } else {
+                                    theme::OK
+                                }),
+                            );
+                        }
+                    });
+                    if start_active {
+                        app.lint_active_file();
+                    }
+                    if start_project {
+                        app.start_eslint(None);
+                    }
+                    if let Some(error) = &app.lint_error {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(error).small().color(theme::ERR));
+                    }
+                    ui.add_space(4.0);
+                    if app.lint_diagnostics.is_empty() && !app.lint_busy {
+                        ui.label(
+                            RichText::new(if app.lint_error.is_some() {
+                                "Fix the ESLint setup, then run lint again."
+                            } else if app.nth_snapshot.has_package_json {
+                                "No problems reported. Use Lint file or Lint project. Saving a JavaScript or TypeScript file also runs ESLint when Run ESLint on save is on."
+                            } else {
+                                "Open a JavaScript or TypeScript project to run ESLint."
+                            })
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                        );
+                    }
+                    let diagnostics = app.lint_diagnostics.clone();
+                    let mut open_file: Option<std::path::PathBuf> = None;
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for diagnostic in &diagnostics {
+                                let relative = diagnostic
+                                    .file
+                                    .strip_prefix(&app.project_root)
+                                    .unwrap_or(&diagnostic.file)
+                                    .display();
+                                let severity_color = match diagnostic.severity {
+                                    Severity::Error => theme::ERR,
+                                    Severity::Warning => theme::WARN,
+                                };
+                                let severity_label = match diagnostic.severity {
+                                    Severity::Error => "error",
+                                    Severity::Warning => "warning",
+                                };
+                                let location = format!(
+                                    "{}:{}:{}",
+                                    relative, diagnostic.line, diagnostic.column
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(severity_label)
+                                            .small()
+                                            .strong()
+                                            .color(severity_color),
+                                    );
+                                    if ui
+                                        .selectable_label(
+                                            false,
+                                            RichText::new(location)
+                                                .small()
+                                                .monospace()
+                                                .color(theme::GOLD_BRIGHT),
+                                        )
+                                        .on_hover_text("Open this file")
+                                        .clicked()
+                                    {
+                                        open_file = Some(diagnostic.file.clone());
+                                    }
+                                    ui.label(
+                                        RichText::new(&diagnostic.message)
+                                            .small()
+                                            .color(theme::TEXT),
+                                    );
+                                    if let Some(rule) = &diagnostic.rule {
+                                        ui.label(
+                                            RichText::new(rule)
+                                                .small()
+                                                .monospace()
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                    }
+                                });
+                            }
+                        });
+                    if let Some(path) = open_file {
+                        app.open_file(&path);
+                    }
                 }
                 BottomTab::Gradle => {
                     ui.label(

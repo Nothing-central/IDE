@@ -1,3 +1,5 @@
+use crate::lint::{LintDiagnostic, LintEvent};
+use crate::nth_embed::{self, NthEvent, PackageHit, ProjectSnapshot};
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
@@ -6,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
-    mpsc::{self, Receiver},
+    mpsc::{self, Receiver, Sender},
     Arc, Mutex,
 };
 use std::time::Duration;
@@ -54,6 +56,23 @@ pub struct IdeApp {
     pub palette_query: String,
     pub show_nth_toast: bool,
     pub pkg_query: String,
+    pub pkg_results: Vec<PackageHit>,
+    pub pkg_search_busy: bool,
+    pub pkg_search_error: Option<String>,
+    pub pkg_search_sent: String,
+    pub nth_tx: Sender<NthEvent>,
+    pub nth_rx: Receiver<NthEvent>,
+    pub nth_snapshot: ProjectSnapshot,
+    pub nth_busy: bool,
+    pub nth_operation: Option<String>,
+    pub nth_error: Option<String>,
+    pub nth_last_message: Option<String>,
+    pub lint_tx: Sender<LintEvent>,
+    pub lint_rx: Receiver<LintEvent>,
+    pub lint_busy: bool,
+    pub lint_error: Option<String>,
+    pub lint_target: Option<PathBuf>,
+    pub lint_diagnostics: Vec<LintDiagnostic>,
     pub terminal_input: String,
     pub terminal_output: String,
     pub terminal_running: bool,
@@ -84,6 +103,10 @@ impl IdeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
         let project_root = detect_project_root();
+        let settings = Settings::load();
+        let nth_snapshot = nth_embed::read_project_snapshot(&project_root);
+        let (nth_tx, nth_rx) = mpsc::channel();
+        let (lint_tx, lint_rx) = mpsc::channel();
         let file_icons = FileIcons {
             folder: load_icon(
                 &cc.egui_ctx,
@@ -101,8 +124,8 @@ impl IdeApp {
                 include_bytes!("../assets/material-icons/text_snippet.png"),
             ),
         };
-        Self {
-            settings: Settings::load(),
+        let mut app = Self {
+            settings,
             sidebar_tab: SidebarTab::Files,
             bottom_tab: BottomTab::Terminal,
             files: Vec::new(),
@@ -113,6 +136,23 @@ impl IdeApp {
             palette_query: String::new(),
             show_nth_toast: true,
             pkg_query: String::new(),
+            pkg_results: Vec::new(),
+            pkg_search_busy: false,
+            pkg_search_error: None,
+            pkg_search_sent: String::new(),
+            nth_tx,
+            nth_rx,
+            nth_snapshot,
+            nth_busy: false,
+            nth_operation: None,
+            nth_error: None,
+            nth_last_message: None,
+            lint_tx,
+            lint_rx,
+            lint_busy: false,
+            lint_error: None,
+            lint_target: None,
+            lint_diagnostics: Vec::new(),
             terminal_input: String::new(),
             terminal_output: String::from(
                 "Command runner ready. Commands run in the project folder.\n",
@@ -127,7 +167,14 @@ impl IdeApp {
             status_message: None,
             project_root,
             file_icons,
+        };
+        if app.settings.nth.enable_auto_sync
+            && app.nth_snapshot.has_package_json
+            && !app.nth_snapshot.is_synced()
+        {
+            app.start_nth_sync("Auto sync");
         }
+        app
     }
 
     pub fn open_file(&mut self, path: &std::path::Path) {
@@ -178,6 +225,14 @@ impl IdeApp {
                 self.search_cached_query.clear();
                 self.search_results.clear();
                 self.status_message = Some((format!("Opened folder {}", path.display()), false));
+                self.clear_nth_project_state();
+                self.refresh_nth_snapshot();
+                if self.settings.nth.enable_auto_sync
+                    && self.nth_snapshot.has_package_json
+                    && !self.nth_snapshot.is_synced()
+                {
+                    self.start_nth_sync("Auto sync");
+                }
             }
             Ok(_) => {
                 self.status_message = Some((format!("{} is not a folder", path.display()), true))
@@ -203,6 +258,23 @@ impl IdeApp {
             Ok(()) => {
                 file.dirty = false;
                 self.status_message = Some((format!("Saved {}", path.display()), false));
+                if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| matches!(name, "package.json" | "package-lock.json"))
+                {
+                    self.refresh_nth_snapshot();
+                    if self.settings.nth.enable_auto_sync
+                        && self.nth_snapshot.has_package_json
+                        && !self.nth_snapshot.is_synced()
+                        && !self.nth_busy
+                    {
+                        self.start_nth_sync("Auto sync");
+                    }
+                }
+                if self.settings.editor.lint_on_save && crate::lint::is_lintable(&path) {
+                    self.start_eslint(Some(path.clone()));
+                }
             }
             Err(error) => {
                 self.status_message =
@@ -386,7 +458,9 @@ impl eframe::App for IdeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Global shortcuts
         self.poll_terminal();
-        if self.terminal_running {
+        self.poll_nth();
+        self.poll_lint();
+        if self.terminal_running || self.nth_busy || self.pkg_search_busy || self.lint_busy {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         let (palette, settings, sidebar, bottom, save, open_folder) = ctx.input(|i| {
@@ -426,6 +500,7 @@ impl eframe::App for IdeApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui::status_bar::show(self, ui);
+        ui::top_bar::show(self, ui);
         ui::activity_bar::show(self, ui);
         if self.settings.layout.sidebar_visible {
             ui::sidebar::show(self, ui);

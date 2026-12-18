@@ -8,6 +8,10 @@ const COMMANDS: &[&str] = &[
     "Toggle Bottom Panel",
     "nth: Sync Now",
     "nth: Toggle Automatic Sync",
+    "nth: Open Packages",
+    "ESLint: Lint Active File",
+    "ESLint: Lint Project",
+    "Save File",
     "Git: Commit",
     "Android: New Project",
 ];
@@ -48,7 +52,15 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
             "Open Settings" => app.show_settings = true,
             "Toggle Sidebar" => app.settings.layout.sidebar_visible ^= true,
             "Toggle Bottom Panel" => app.settings.layout.bottom_panel_visible ^= true,
-            "nth: Toggle Automatic Sync" => app.settings.nth.enable_auto_sync ^= true,
+            "nth: Toggle Automatic Sync" => app.toggle_nth_auto_sync(),
+            "nth: Sync Now" => app.start_nth_sync("Sync Now"),
+            "nth: Open Packages" => {
+                app.sidebar_tab = crate::app::SidebarTab::Packages;
+                app.settings.layout.sidebar_visible = true;
+            }
+            "ESLint: Lint Active File" => app.lint_active_file(),
+            "ESLint: Lint Project" => app.start_eslint(None),
+            "Save File" => app.save_active_file(),
             _ => {} // TODO: wire remaining commands
         }
         app.show_palette = false;

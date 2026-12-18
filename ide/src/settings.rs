@@ -30,6 +30,7 @@ pub struct EditorSettings {
     pub tab_width: u8,
     pub line_numbers: bool,
     pub word_wrap: bool,
+    pub lint_on_save: bool,
 }
 
 impl Default for EditorSettings {
@@ -39,6 +40,7 @@ impl Default for EditorSettings {
             tab_width: 4,
             line_numbers: true,
             word_wrap: false,
+            lint_on_save: true,
         }
     }
 }

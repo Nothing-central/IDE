@@ -4,21 +4,21 @@ use eframe::egui::{self, RichText};
 
 pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
     egui::Panel::bottom("status_bar")
-        .exact_size(24.0)
+        .exact_size(26.0)
         .frame(
             egui::Frame::new()
                 .fill(theme::BG_DEEPEST)
-                .inner_margin(egui::Margin::symmetric(10, 3)),
+                .inner_margin(egui::Margin::symmetric(12, 4)),
         )
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_centered(|ui| {
                 let s = |t: &str| {
                     RichText::new(t.to_string())
                         .small()
                         .color(theme::TEXT_MUTED)
                 };
                 ui.label(s(&format!(
-                    "📁 {}",
+                    "▤ {}",
                     app.project_root
                         .file_name()
                         .unwrap_or_default()
@@ -26,16 +26,32 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 )));
                 if let Some((message, error)) = &app.status_message {
                     let color = if *error { theme::ERR } else { theme::OK };
+                    ui.separator();
                     ui.label(RichText::new(message).small().color(color));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if app.settings.nth.show_status_indicator {
-                        let (txt, col) = if app.settings.nth.enable_auto_sync {
+                        let (txt, col) = if !app.settings.nth.enable_auto_sync {
+                            ("nth ○ off", theme::TEXT_MUTED)
+                        } else if app.nth_busy {
+                            ("nth ● working", theme::WARN)
+                        } else if app.nth_error.is_some() {
+                            ("nth ✕ error", theme::ERR)
+                        } else if !app.nth_snapshot.has_package_json {
+                            ("nth ○ no package.json", theme::TEXT_MUTED)
+                        } else if app.nth_snapshot.is_synced() {
                             ("nth ● synced", theme::OK)
                         } else {
-                            ("nth ○ off", theme::TEXT_MUTED)
+                            ("nth ○ needs sync", theme::WARN)
                         };
-                        ui.label(RichText::new(txt).small().color(col));
+                        egui::Frame::new()
+                            .fill(theme::BG_RAISED)
+                            .corner_radius(5.0)
+                            .inner_margin(egui::Margin::symmetric(7, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(txt).small().color(col));
+                            });
+                        ui.add_space(4.0);
                     }
                     ui.label(s("UTF-8"));
                     ui.label(s("Ln 1, Col 1"));

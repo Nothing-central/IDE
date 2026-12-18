@@ -6,7 +6,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
     let mut open = app.show_settings;
     egui::Window::new(RichText::new("Settings").strong().color(theme::GOLD_BRIGHT))
         .open(&mut open)
-        .default_size([640.0, 420.0])
+        .default_size([640.0, 460.0])
         .collapsible(false)
         .show(ctx, |ui| {
             ui.horizontal_top(|ui| {
@@ -27,16 +27,110 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                     SettingsSection::Nth => {
                         theme::section_label(ui, "nth · Nothing Package Manager");
                         ui.add_space(6.0);
-                        let n = &mut app.settings.nth;
-                        ui.checkbox(&mut n.enable_auto_sync, "Enable automatic sync");
-                        ui.checkbox(&mut n.run_in_background, "Run in background");
-                        ui.checkbox(&mut n.show_status_indicator, "Show status bar indicator");
-                        ui.add_space(6.0);
+                        let was_enabled = app.settings.nth.enable_auto_sync;
+                        let mut auto_sync = was_enabled;
+                        let mut run_in_background = app.settings.nth.run_in_background;
+                        let mut show_indicator = app.settings.nth.show_status_indicator;
+                        ui.checkbox(&mut auto_sync, "Enable automatic sync");
+                        ui.checkbox(&mut run_in_background, "Run in background")
+                            .on_hover_text(
+                                "Stored setting only. nth operations always run on a worker thread.",
+                            );
+                        ui.checkbox(&mut show_indicator, "Show status bar indicator");
+                        app.settings.nth.enable_auto_sync = auto_sync;
+                        app.settings.nth.run_in_background = run_in_background;
+                        app.settings.nth.show_status_indicator = show_indicator;
                         ui.label(
-                            RichText::new("When off, nth does nothing: no file watching, no network, no touching node_modules.")
-                                .small()
-                                .color(theme::TEXT_MUTED),
+                            RichText::new(
+                                "When off, nth starts no new work: no network, no searching, no touching node_modules. A running job finishes normally.",
+                            )
+                            .small()
+                            .color(theme::TEXT_MUTED),
                         );
+                        ui.label(
+                            RichText::new(
+                                "nth operations always run on a worker thread so the editor stays responsive.",
+                            )
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                        );
+
+                        let snapshot = app.nth_snapshot.clone();
+                        let operation = app.nth_operation.clone();
+                        let error = app.nth_error.clone();
+                        let last_message = app.nth_last_message.clone();
+                        let busy = app.nth_busy;
+                        let enabled = app.settings.nth.enable_auto_sync;
+
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!("Embedded nth · npm {}", nth::api::VERSION))
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Project: {}",
+                                snapshot.dir.display()
+                            ))
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Default cache: {}",
+                                snapshot.dir.join(".nth-cache").display()
+                            ))
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} / {} direct dependencies installed · {} top-level packages in node_modules",
+                                snapshot.installed_count(),
+                                snapshot.dependencies.len(),
+                                snapshot.package_count
+                            ))
+                            .small()
+                            .color(theme::TEXT_MUTED),
+                        );
+                        if let Some(operation) = operation {
+                            ui.label(
+                                RichText::new(format!("Running: {operation}…"))
+                                    .small()
+                                    .color(theme::WARN),
+                            );
+                        } else if let Some(error) = error {
+                            ui.label(RichText::new(error).small().color(theme::ERR));
+                        } else if let Some(message) = last_message {
+                            ui.label(RichText::new(message).small().color(theme::OK));
+                        }
+                        ui.horizontal(|ui| {
+                            let can_sync =
+                                enabled && snapshot.has_package_json && !busy;
+                            if ui
+                                .add_enabled(can_sync, egui::Button::new("Sync project now"))
+                                .clicked()
+                            {
+                                app.start_nth_sync("Sync project");
+                            }
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Refresh status"))
+                                .clicked()
+                            {
+                                app.refresh_nth_snapshot();
+                            }
+                        });
+                        if !was_enabled
+                            && auto_sync
+                            && snapshot.has_package_json
+                            && !snapshot.is_synced()
+                            && !busy
+                        {
+                            app.start_nth_sync("Auto sync");
+                        }
                     }
                     SettingsSection::Editor => {
                         theme::section_label(ui, "Editor");
@@ -46,6 +140,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                         ui.add(egui::Slider::new(&mut e.tab_width, 2..=8).text("Tab width"));
                         ui.checkbox(&mut e.line_numbers, "Line numbers");
                         ui.checkbox(&mut e.word_wrap, "Word wrap");
+                        ui.checkbox(&mut e.lint_on_save, "Run ESLint on save");
                     }
                     SettingsSection::Appearance => {
                         theme::section_label(ui, "Appearance");
