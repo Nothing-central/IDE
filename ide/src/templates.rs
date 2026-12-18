@@ -398,8 +398,7 @@ pub fn lookup_package_script(root: &Path, script: &str) -> Option<String> {
         .get("scripts")
         .and_then(|scripts| scripts.get(script))
         .and_then(|body| body.as_str())?;
-    let _ = body;
-    Some(script.to_string())
+    Some(body.to_string())
 }
 
 pub fn save_project_config(dir: &Path, config: &ProjectIdeConfig) -> std::io::Result<()> {

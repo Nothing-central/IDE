@@ -82,13 +82,14 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(2.0);
+    let output = crate::process::strip_ansi(&record.output);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
             ui.add(
                 egui::Label::new(
-                    RichText::new(&record.output)
+                    RichText::new(output)
                         .monospace()
                         .small()
                         .color(theme::text()),

@@ -162,7 +162,7 @@ fn collect_matches(
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if matches!(
             name.as_ref(),
-            ".git" | "target" | "node_modules" | ".next" | ".cache" | "dist" | "build"
+            ".git" | "target" | "node_modules" | ".next" | ".cache" | ".nth-cache" | "dist" | "build"
         ) {
             continue;
         }
@@ -200,7 +200,10 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
         .map(|entry| entry.path())
         .filter(|path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let excluded = matches!(name.as_ref(), ".git" | "target" | "node_modules" | ".cache");
+            let excluded = matches!(
+                name.as_ref(),
+                ".git" | "target" | "node_modules" | ".cache" | ".nth-cache"
+            );
             !excluded
         })
         .collect();

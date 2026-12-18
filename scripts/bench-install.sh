@@ -116,7 +116,7 @@ run_install() {
   case "$manager" in
     npm) (cd "$dir" && npm install --no-audit --no-fund --loglevel=error >"$log" 2>&1) ;;
     bun) (cd "$dir" && bun install --no-progress >"$log" 2>&1) ;;
-    nth) (cd "$dir" && "$NTH_BIN" install >"$log" 2>&1) ;;
+    nth) (cd "$dir" && npm_config_cache="$CACHE/nth" "$NTH_BIN" install >"$log" 2>&1) ;;
   esac
 }
 

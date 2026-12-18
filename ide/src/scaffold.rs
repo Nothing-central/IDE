@@ -471,6 +471,24 @@ mod tests {
     }
 
     #[test]
+    fn package_script_lookup_returns_the_script_body() {
+        let dir = std::env::temp_dir().join(format!("ide-script-body-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"dev":"vitepress dev docs"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::templates::lookup_package_script(&dir, "dev").as_deref(),
+            Some("vitepress dev docs")
+        );
+        assert_eq!(crate::templates::lookup_package_script(&dir, "missing"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rejects_existing_non_empty_folder() {
         let parent = std::env::temp_dir().join(format!("ide-scaffold-exists-{}", std::process::id()));
         let dir = parent.join("taken");

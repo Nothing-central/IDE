@@ -127,7 +127,11 @@ impl ProcessManager {
     /// Start a run configuration: a package script or a direct program.
     pub fn spawn_run_config(&mut self, config: &RunConfig, cwd: &Path) -> u64 {
         if let Some(script) = &config.script {
-            self.spawn_script(&config.name, script, cwd, config.url)
+            // Run the script body through the shell, the way `npm run` does.
+            // `nth` has no `run` command, so the body is read from package.json.
+            let body = crate::templates::lookup_package_script(cwd, script)
+                .unwrap_or_else(|| script.clone());
+            self.spawn_script(&config.name, &body, cwd, config.url)
         } else if let Some(program) = &config.program {
             let spec = CommandSpec {
                 program: program.clone(),

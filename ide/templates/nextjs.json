@@ -4,7 +4,7 @@
   "category_order": 10,
   "order": 10,
   "name": "Next.js",
-  "description": "React framework with App Router, TypeScript, Tailwind CSS and ESLint or Biome. Flags come from create-next-app --help.",
+  "description": "React framework with App Router, TypeScript and Tailwind CSS. Flags come from create-next-app --help. Linter defaults to None because ESLint 10 conflicts with eslint-plugin-import's peer range in eslint-config-next 16.5.3 (npm fails too); Biome and None install cleanly.",
   "icon": "next",
   "default_project_name": "my-next-app",
   "questions": [
@@ -20,7 +20,7 @@
       "id": "linter",
       "prompt": "Linter",
       "type": "choice",
-      "default": "eslint",
+      "default": "none",
       "options": [
         { "label": "ESLint", "value": "eslint", "args": ["--eslint", "--no-biome"] },
         { "label": "Biome", "value": "biome", "args": ["--biome", "--no-eslint"] },
