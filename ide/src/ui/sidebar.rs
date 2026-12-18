@@ -7,7 +7,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
     let resp = egui::Panel::left("sidebar")
         .default_size(app.settings.layout.sidebar_width)
         .size_range(180.0..=520.0)
-        .frame(egui::Frame::new().fill(theme::BG_PANEL).inner_margin(10.0))
+        .frame(egui::Frame::new().fill(theme::bg_panel()).inner_margin(10.0))
         .show(ui, |ui| match app.sidebar_tab {
             SidebarTab::Files => files(app, ui),
             SidebarTab::Search => search(app, ui),
@@ -25,7 +25,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
 fn placeholder(ui: &mut egui::Ui, title: &str, hint: &str) {
     theme::section_label(ui, title);
     ui.add_space(6.0);
-    ui.label(RichText::new(hint).color(theme::TEXT_MUTED));
+    ui.label(RichText::new(hint).color(theme::text_muted()));
 }
 
 fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
@@ -79,12 +79,12 @@ fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
                 ui.add(
                     egui::Image::new(root_icon)
                         .fit_to_exact_size(egui::vec2(16.0, 16.0))
-                        .tint(theme::GOLD_BRIGHT),
+                        .tint(theme::gold_bright()),
                 );
                 ui.label(
                     egui::RichText::new(project_name)
                         .strong()
-                        .color(theme::GOLD_BRIGHT),
+                        .color(theme::gold_bright()),
                 );
             });
         })
@@ -102,7 +102,7 @@ fn search(app: &mut IdeApp, ui: &mut egui::Ui) {
     let query = app.search_query.trim().to_lowercase();
     if query.is_empty() {
         ui.add_space(8.0);
-        ui.label(RichText::new("Searches text files in the open folder.").color(theme::TEXT_MUTED));
+        ui.label(RichText::new("Searches text files in the open folder.").color(theme::text_muted()));
         return;
     }
     if response.changed() || app.search_cached_query != query {
@@ -114,7 +114,7 @@ fn search(app: &mut IdeApp, ui: &mut egui::Ui) {
     ui.label(
         RichText::new(format!("{} matches", app.search_results.len()))
             .small()
-            .color(theme::TEXT_MUTED),
+            .color(theme::text_muted()),
     );
     let mut selected = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -233,9 +233,9 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                         ui.add(
                             egui::Image::new(icon)
                                 .fit_to_exact_size(egui::vec2(16.0, 16.0))
-                                .tint(theme::GOLD_DIM),
+                                .tint(theme::gold_dim()),
                         );
-                        ui.label(egui::RichText::new(name).color(theme::TEXT));
+                        ui.label(egui::RichText::new(name).color(theme::text()));
                     });
                 })
                 .body(|ui| show_directory(app, ui, &path, depth + 1));
@@ -261,9 +261,9 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                 ui.selectable_label(
                     active,
                     egui::RichText::new(&name).color(if active {
-                        theme::GOLD_BRIGHT
+                        theme::gold_bright()
                     } else {
-                        theme::TEXT
+                        theme::text()
                     }),
                 )
             });
@@ -282,7 +282,7 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
             RichText::new(
                 "nth is off. Enable automatic sync in Settings to search or install npm packages.",
             )
-            .color(theme::TEXT_MUTED),
+            .color(theme::text_muted()),
         );
         return;
     }
@@ -297,9 +297,9 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
         ))
         .small()
         .color(if snapshot.is_synced() {
-            theme::OK
+            theme::ok()
         } else {
-            theme::TEXT_MUTED
+            theme::text_muted()
         }),
     );
     ui.horizontal(|ui| {
@@ -322,14 +322,14 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
             ui.label(
                 RichText::new(format!("{operation}…"))
                     .small()
-                    .color(theme::WARN),
+                    .color(theme::warn()),
             );
         });
     }
     if let Some(error) = &app.nth_error {
-        ui.label(RichText::new(error).small().color(theme::ERR));
+        ui.label(RichText::new(error).small().color(theme::err()));
     } else if let Some(message) = &app.nth_last_message {
-        ui.label(RichText::new(message).small().color(theme::OK));
+        ui.label(RichText::new(message).small().color(theme::ok()));
     }
 
     ui.add_space(8.0);
@@ -339,13 +339,13 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
         ui.label(
             RichText::new("No package.json in this folder.")
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::text_muted()),
         );
     } else if snapshot.dependencies.is_empty() {
         ui.label(
             RichText::new("No dependencies in package.json.")
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::text_muted()),
         );
     } else {
         let mut remove: Option<String> = None;
@@ -359,7 +359,7 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
                             ui.label(
                                 RichText::new(&dependency.name)
                                     .monospace()
-                                    .color(theme::TEXT),
+                                    .color(theme::text()),
                             );
                             let installed =
                                 dependency.installed.as_deref().unwrap_or("not installed");
@@ -371,9 +371,9 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 .small()
                                 .color(
                                     if dependency.installed.is_some() {
-                                        theme::TEXT_MUTED
+                                        theme::text_muted()
                                     } else {
-                                        theme::WARN
+                                        theme::warn()
                                     },
                                 ),
                             );
@@ -427,18 +427,18 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
             ui.label(
                 RichText::new("Searching npm…")
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
         });
     }
     if let Some(error) = &app.pkg_search_error {
-        ui.label(RichText::new(error).small().color(theme::ERR));
+        ui.label(RichText::new(error).small().color(theme::err()));
     }
     if app.pkg_results.is_empty() && !app.pkg_search_busy && app.pkg_search_error.is_none() {
         ui.label(
             RichText::new("Search for packages on the public npm registry.")
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::text_muted()),
         );
     }
     let results = app.pkg_results.clone();
@@ -448,20 +448,20 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             for hit in &results {
                 egui::Frame::new()
-                    .fill(theme::BG_RAISED)
+                    .fill(theme::bg_raised())
                     .corner_radius(6.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(format!("{}@{}", hit.name, hit.version))
                                 .strong()
-                                .color(theme::GOLD_BRIGHT),
+                                .color(theme::gold_bright()),
                         );
                         if !hit.description.is_empty() {
                             ui.label(
                                 RichText::new(&hit.description)
                                     .small()
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                         }
                         let already = snapshot
@@ -470,7 +470,7 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
                             .any(|dependency| dependency.name == hit.name);
                         ui.horizontal(|ui| {
                             if already {
-                                ui.label(RichText::new("in package.json").small().color(theme::OK));
+                                ui.label(RichText::new("in package.json").small().color(theme::ok()));
                             }
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Add").small())

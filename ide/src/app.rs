@@ -101,9 +101,10 @@ pub struct FileIcons {
 
 impl IdeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::apply(&cc.egui_ctx);
         let project_root = detect_project_root();
         let settings = Settings::load();
+        theme::set_mode(settings.theme);
+        theme::apply(&cc.egui_ctx);
         let nth_snapshot = nth_embed::read_project_snapshot(&project_root);
         let (nth_tx, nth_rx) = mpsc::channel();
         let (lint_tx, lint_rx) = mpsc::channel();
@@ -175,6 +176,16 @@ impl IdeApp {
             app.start_nth_sync("Auto sync");
         }
         app
+    }
+
+    pub fn toggle_theme(&mut self) {
+        self.settings.theme = theme::mode().toggled();
+        theme::set_mode(self.settings.theme);
+        self.settings.save();
+        self.status_message = Some((
+            format!("Theme: {}", theme::current().name),
+            false,
+        ));
     }
 
     pub fn open_file(&mut self, path: &std::path::Path) {

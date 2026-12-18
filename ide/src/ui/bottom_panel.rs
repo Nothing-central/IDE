@@ -9,7 +9,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
         .size_range(80.0..=640.0)
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_PANEL)
+                .fill(theme::bg_panel())
                 .inner_margin(egui::Margin::symmetric(10, 8)),
         )
         .show(ui, |ui| {
@@ -31,9 +31,9 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         &problems_label,
                         BottomTab::Problems,
                         if error_count > 0 {
-                            Some(theme::ERR)
+                            Some(theme::err())
                         } else if warning_count > 0 {
-                            Some(theme::WARN)
+                            Some(theme::warn())
                         } else {
                             None
                         },
@@ -44,9 +44,9 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 for (label, tab, tone) in tabs {
                     let active = app.bottom_tab == tab;
                     let color = tone.unwrap_or(if active {
-                        theme::GOLD_BRIGHT
+                        theme::gold_bright()
                     } else {
-                        theme::TEXT_MUTED
+                        theme::text_muted()
                     });
                     let response = ui
                         .add(
@@ -59,7 +59,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 response.rect.left_bottom(),
                                 response.rect.right_bottom() + egui::vec2(0.0, 2.0),
                             ],
-                            egui::Stroke::new(2.0, theme::GOLD),
+                            egui::Stroke::new(2.0, theme::gold()),
                         );
                     }
                     if response.clicked() {
@@ -73,11 +73,11 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     ui.label(
                         RichText::new(format!("Working directory: {}", app.project_root.display()))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     egui::Frame::new()
-                        .fill(theme::BG_BASE)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER_SOFT))
+                        .fill(theme::bg_base())
+                        .stroke(egui::Stroke::new(1.0, theme::border_soft()))
                         .corner_radius(6.0)
                         .inner_margin(6.0)
                         .show(ui, |ui| {
@@ -88,14 +88,14 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                     ui.add(
                                         egui::TextEdit::multiline(&mut app.terminal_output)
                                             .font(egui::TextStyle::Monospace)
-                                            .text_color(theme::TEXT_MUTED)
+                                            .text_color(theme::text_muted())
                                             .desired_width(f32::INFINITY)
                                             .interactive(false),
                                     );
                                 });
                         });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("›").monospace().color(theme::GOLD_BRIGHT));
+                        ui.label(RichText::new("›").monospace().color(theme::gold_bright()));
                         let response = ui.add_enabled(
                             !app.terminal_running,
                             egui::TextEdit::singleline(&mut app.terminal_input)
@@ -141,7 +141,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         }
                         if app.lint_busy {
                             ui.spinner();
-                            ui.label(RichText::new("ESLint is running…").small().color(theme::WARN));
+                            ui.label(RichText::new("ESLint is running…").small().color(theme::warn()));
                         } else {
                             ui.label(
                                 RichText::new(format!(
@@ -149,11 +149,11 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 ))
                                 .small()
                                 .color(if error_count > 0 {
-                                    theme::ERR
+                                    theme::err()
                                 } else if warning_count > 0 {
-                                    theme::WARN
+                                    theme::warn()
                                 } else {
-                                    theme::OK
+                                    theme::ok()
                                 }),
                             );
                         }
@@ -166,7 +166,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     }
                     if let Some(error) = &app.lint_error {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(error).small().color(theme::ERR));
+                        ui.label(RichText::new(error).small().color(theme::err()));
                     }
                     ui.add_space(4.0);
                     if app.lint_diagnostics.is_empty() && !app.lint_busy {
@@ -179,7 +179,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 "Open a JavaScript or TypeScript project to run ESLint."
                             })
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                         );
                     }
                     let diagnostics = app.lint_diagnostics.clone();
@@ -194,8 +194,8 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                     .unwrap_or(&diagnostic.file)
                                     .display();
                                 let severity_color = match diagnostic.severity {
-                                    Severity::Error => theme::ERR,
-                                    Severity::Warning => theme::WARN,
+                                    Severity::Error => theme::err(),
+                                    Severity::Warning => theme::warn(),
                                 };
                                 let severity_label = match diagnostic.severity {
                                     Severity::Error => "error",
@@ -218,7 +218,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                             RichText::new(location)
                                                 .small()
                                                 .monospace()
-                                                .color(theme::GOLD_BRIGHT),
+                                                .color(theme::gold_bright()),
                                         )
                                         .on_hover_text("Open this file")
                                         .clicked()
@@ -228,14 +228,14 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                     ui.label(
                                         RichText::new(&diagnostic.message)
                                             .small()
-                                            .color(theme::TEXT),
+                                            .color(theme::text()),
                                     );
                                     if let Some(rule) = &diagnostic.rule {
                                         ui.label(
                                             RichText::new(rule)
                                                 .small()
                                                 .monospace()
-                                                .color(theme::TEXT_MUTED),
+                                                .color(theme::text_muted()),
                                         );
                                     }
                                 });
@@ -247,13 +247,13 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 }
                 BottomTab::Gradle => {
                     ui.label(
-                        RichText::new("Gradle task output streams here.").color(theme::TEXT_MUTED),
+                        RichText::new("Gradle task output streams here.").color(theme::text_muted()),
                     );
                 }
                 BottomTab::Logcat => {
                     ui.label(
                         RichText::new("Logcat filtered to your app appears here.")
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 }
             }

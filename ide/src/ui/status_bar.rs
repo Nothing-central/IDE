@@ -7,7 +7,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
         .exact_size(26.0)
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_DEEPEST)
+                .fill(theme::bg_deepest())
                 .inner_margin(egui::Margin::symmetric(12, 4)),
         )
         .show(ui, |ui| {
@@ -15,7 +15,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 let s = |t: &str| {
                     RichText::new(t.to_string())
                         .small()
-                        .color(theme::TEXT_MUTED)
+                        .color(theme::text_muted())
                 };
                 ui.label(s(&format!(
                     "▤ {}",
@@ -25,27 +25,27 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         .to_string_lossy()
                 )));
                 if let Some((message, error)) = &app.status_message {
-                    let color = if *error { theme::ERR } else { theme::OK };
+                    let color = if *error { theme::err() } else { theme::ok() };
                     ui.separator();
                     ui.label(RichText::new(message).small().color(color));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if app.settings.nth.show_status_indicator {
                         let (txt, col) = if !app.settings.nth.enable_auto_sync {
-                            ("nth ○ off", theme::TEXT_MUTED)
+                            ("nth ○ off", theme::text_muted())
                         } else if app.nth_busy {
-                            ("nth ● working", theme::WARN)
+                            ("nth ● working", theme::warn())
                         } else if app.nth_error.is_some() {
-                            ("nth ✕ error", theme::ERR)
+                            ("nth ✕ error", theme::err())
                         } else if !app.nth_snapshot.has_package_json {
-                            ("nth ○ no package.json", theme::TEXT_MUTED)
+                            ("nth ○ no package.json", theme::text_muted())
                         } else if app.nth_snapshot.is_synced() {
-                            ("nth ● synced", theme::OK)
+                            ("nth ● synced", theme::ok())
                         } else {
-                            ("nth ○ needs sync", theme::WARN)
+                            ("nth ○ needs sync", theme::warn())
                         };
                         egui::Frame::new()
-                            .fill(theme::BG_RAISED)
+                            .fill(theme::bg_raised())
                             .corner_radius(5.0)
                             .inner_margin(egui::Margin::symmetric(7, 2))
                             .show(ui, |ui| {

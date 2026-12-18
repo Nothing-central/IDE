@@ -8,7 +8,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
         .resizable(false)
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_DEEPEST)
+                .fill(theme::bg_deepest())
                 .inner_margin(egui::Margin::symmetric(7, 8)),
         )
         .show(ui, |ui| {
@@ -23,17 +23,17 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 for (tab, icon, tip) in items {
                     let active = app.sidebar_tab == tab && app.settings.layout.sidebar_visible;
                     let color = if active {
-                        theme::GOLD_BRIGHT
+                        theme::gold_bright()
                     } else {
-                        theme::TEXT_MUTED
+                        theme::text_muted()
                     };
                     let fill = if active {
-                        theme::BG_RAISED
+                        theme::bg_raised()
                     } else {
                         egui::Color32::TRANSPARENT
                     };
                     let stroke = if active {
-                        egui::Stroke::new(1.0, theme::BORDER)
+                        egui::Stroke::new(1.0, theme::border())
                     } else {
                         egui::Stroke::new(0.0, egui::Color32::TRANSPARENT)
                     };
@@ -54,7 +54,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 egui::vec2(2.0, r.height() - 16.0),
                             ),
                             1.0,
-                            theme::GOLD,
+                            theme::gold(),
                         );
                     }
                     if resp.clicked() {
@@ -71,7 +71,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 if ui
                     .add_sized(
                         [38.0, 38.0],
-                        egui::Button::new(RichText::new("⚙").size(18.0).color(theme::TEXT_MUTED))
+                        egui::Button::new(RichText::new("⚙").size(18.0).color(theme::text_muted()))
                             .frame(false),
                     )
                     .on_hover_text("Settings (Ctrl+,)")

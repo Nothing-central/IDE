@@ -18,8 +18,8 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(theme::BG_PANEL)
-                .stroke(egui::Stroke::new(1.0, theme::GOLD_DIM))
+                .fill(theme::bg_panel())
+                .stroke(egui::Stroke::new(1.0, theme::gold_dim()))
                 .corner_radius(8.0)
                 .inner_margin(12.0)
                 .show(ui, |ui| {
@@ -28,7 +28,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                         ui.label(
                             RichText::new("📦 nth · npm dependencies")
                                 .strong()
-                                .color(theme::GOLD_BRIGHT),
+                                .color(theme::gold_bright()),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("×").clicked() {
@@ -50,9 +50,9 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                                 })
                                 .color(
                                     if snapshot.has_package_json {
-                                        theme::TEXT_MUTED
+                                        theme::text_muted()
                                     } else {
-                                        theme::WARN
+                                        theme::warn()
                                     },
                                 ),
                             );
@@ -66,9 +66,9 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                                 ))
                                 .color(
                                     if snapshot.installed_count() == snapshot.dependencies.len() {
-                                        theme::OK
+                                        theme::ok()
                                     } else {
-                                        theme::WARN
+                                        theme::warn()
                                     },
                                 ),
                             );
@@ -81,9 +81,9 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                                     "package-lock.json missing"
                                 })
                                 .color(if snapshot.has_lockfile {
-                                    theme::OK
+                                    theme::ok()
                                 } else {
-                                    theme::TEXT_MUTED
+                                    theme::text_muted()
                                 }),
                             );
                             ui.end_row();
@@ -93,7 +93,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                                     "{} top-level packages",
                                     snapshot.package_count
                                 ))
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::text_muted()),
                             );
                             ui.end_row();
                         });
@@ -102,29 +102,29 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                         ui.label(
                             RichText::new(format!("nth is running: {operation}…"))
                                 .small()
-                                .color(theme::WARN),
+                                .color(theme::warn()),
                         );
                     } else if let Some(error) = error {
-                        ui.label(RichText::new(error).small().color(theme::ERR));
+                        ui.label(RichText::new(error).small().color(theme::err()));
                     } else if let Some(message) = last_message {
-                        ui.label(RichText::new(message).small().color(theme::OK));
+                        ui.label(RichText::new(message).small().color(theme::ok()));
                     } else if !snapshot.has_package_json {
                         ui.label(
                             RichText::new("Open a folder with package.json to use nth.")
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
                     } else if snapshot.is_synced() {
                         ui.label(
                             RichText::new("Dependencies are in sync.")
                                 .small()
-                                .color(theme::OK),
+                                .color(theme::ok()),
                         );
                     } else {
                         ui.label(
                             RichText::new("Dependencies need sync. Use Sync project.")
                                 .small()
-                                .color(theme::WARN),
+                                .color(theme::warn()),
                         );
                     }
                     ui.add_space(6.0);
@@ -138,7 +138,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                         ui.label(
                             RichText::new("nth handles the rest.")
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
                     });
                 });

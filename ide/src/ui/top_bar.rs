@@ -7,22 +7,22 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
         .exact_size(44.0)
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_DEEPEST)
+                .fill(theme::bg_deepest())
                 .inner_margin(egui::Margin::symmetric(12, 6)),
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(RichText::new("◆").size(16.0).color(theme::GOLD_BRIGHT));
+                ui.label(RichText::new("◆").size(16.0).color(theme::gold_bright()));
                 ui.label(
                     RichText::new("NOTHING")
                         .strong()
-                        .color(theme::TEXT)
+                        .color(theme::text())
                         .size(14.0),
                 );
                 ui.label(
                     RichText::new("IDE")
                         .strong()
-                        .color(theme::GOLD_DIM)
+                        .color(theme::gold_dim())
                         .size(12.0),
                 );
                 ui.add_space(10.0);
@@ -32,16 +32,27 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| "No project".into());
                 egui::Frame::new()
-                    .fill(theme::BG_RAISED)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .fill(theme::bg_raised())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(8, 3))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(project_name).small().color(theme::TEXT_MUTED));
+                        ui.label(RichText::new(project_name).small().color(theme::text_muted()));
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Settings").clicked() {
                         app.show_settings = true;
+                    }
+                    let theme_label = match crate::theme::mode() {
+                        crate::theme::ThemeMode::Dark => "Light mode",
+                        crate::theme::ThemeMode::Light => "Dark mode",
+                    };
+                    if ui
+                        .button(theme_label)
+                        .on_hover_text("Toggle light and dark theme")
+                        .clicked()
+                    {
+                        app.toggle_theme();
                     }
                     let can_sync = app.settings.nth.enable_auto_sync
                         && app.nth_snapshot.has_package_json

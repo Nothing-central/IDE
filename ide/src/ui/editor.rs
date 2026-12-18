@@ -6,7 +6,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_BASE)
+                .fill(theme::bg_base())
                 .inner_margin(egui::Margin::same(0)),
         )
         .show(ui, |ui| {
@@ -22,7 +22,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
             let font = egui::FontId::monospace(app.settings.editor.font_size);
             let file = &mut app.files[app.active_file];
             egui::Frame::new()
-                .fill(theme::BG_BASE)
+                .fill(theme::bg_base())
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
@@ -31,7 +31,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                             egui::TextEdit::multiline(&mut file.text)
                                 .font(font)
                                 .code_editor()
-                                .text_color(theme::TEXT)
+                                .text_color(theme::text())
                                 .frame(egui::Frame::NONE)
                                 .desired_width(f32::INFINITY),
                         );
@@ -45,7 +45,7 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
 
 fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
     egui::Frame::new()
-        .fill(theme::BG_PANEL)
+        .fill(theme::bg_panel())
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -60,9 +60,9 @@ fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
                         f.name.clone()
                     };
                     let color = if active {
-                        theme::GOLD_BRIGHT
+                        theme::gold_bright()
                     } else {
-                        theme::TEXT_MUTED
+                        theme::text_muted()
                     };
                     let tab_response = ui
                         .horizontal(|ui| {
@@ -104,21 +104,21 @@ fn header(app: &mut IdeApp, ui: &mut egui::Ui) {
         .unwrap_or_else(|| name.clone());
     let (badge, badge_color) = theme::file_badge(&name);
     egui::Frame::new()
-        .fill(theme::BG_BASE)
+        .fill(theme::bg_base())
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(badge).small().strong().color(badge_color));
-                ui.label(RichText::new(&name).strong().color(theme::TEXT));
+                ui.label(RichText::new(&name).strong().color(theme::text()));
                 ui.label(
                     RichText::new(format!("· {relative}"))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.label(
                     RichText::new(format!("· {line_count} lines"))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let dirty = app.files[app.active_file].dirty;
@@ -154,18 +154,18 @@ fn welcome(app: &mut IdeApp, ui: &mut egui::Ui) {
                 RichText::new("NOTHING IDE")
                     .size(34.0)
                     .strong()
-                    .color(theme::GOLD_BRIGHT),
+                    .color(theme::gold_bright()),
             );
             ui.add_space(4.0);
             ui.label(
                 RichText::new("A fast Rust workspace for web and Android projects")
                     .size(15.0)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
             ui.add_space(24.0);
             egui::Frame::new()
-                .fill(theme::BG_PANEL)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .fill(theme::bg_panel())
+                .stroke(egui::Stroke::new(1.0, theme::border()))
                 .corner_radius(12.0)
                 .inner_margin(20.0)
                 .show(ui, |ui| {
@@ -174,15 +174,15 @@ fn welcome(app: &mut IdeApp, ui: &mut egui::Ui) {
                         RichText::new("GET STARTED")
                             .small()
                             .strong()
-                            .color(theme::GOLD_DIM),
+                            .color(theme::gold_dim()),
                     );
                     ui.add_space(8.0);
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Open folder…").strong().color(theme::BG_DEEPEST),
+                                RichText::new("Open folder…").strong().color(theme::bg_deepest()),
                             )
-                            .fill(theme::GOLD_BRIGHT),
+                            .fill(theme::gold_bright()),
                         )
                         .clicked()
                     {
@@ -207,16 +207,16 @@ fn welcome(app: &mut IdeApp, ui: &mut egui::Ui) {
                                 RichText::new(format!("{title:<16}"))
                                     .small()
                                     .strong()
-                                    .color(theme::GOLD_BRIGHT),
+                                    .color(theme::gold_bright()),
                             );
-                            ui.label(RichText::new(detail).small().color(theme::TEXT_MUTED));
+                            ui.label(RichText::new(detail).small().color(theme::text_muted()));
                         });
                     }
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new("Ctrl+O open folder  ·  Ctrl+S save  ·  Ctrl+, settings")
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 });
         });

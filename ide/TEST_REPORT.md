@@ -133,3 +133,25 @@ http://127.0.0.1:3107/
 ```
 
 The temporary project is at `/tmp/ide-next-site`.
+
+---
+
+# Project wizard milestones
+
+## Assumptions
+
+- The `nth` workspace is `Nthsrc/` (`cargo build -p nth`, `cargo test --workspace --offline`). `nothing-pm-main/` is left untouched.
+- `NTH_NPM_CLI_DIR` points at `cli-latest/cli-latest` when parity tests need the real npm source.
+- All scratch data lives in `./.work/` (ignored by git); `TMPDIR`, `CARGO_TARGET_DIR` and `XDG_CACHE_HOME` point inside it.
+- The IDE UI is built with eframe/egui 0.38. Terminal emulation uses `portable-pty` for the PTY and `vte` for escape parsing.
+- GUI preview is checked with the available X display (`DISPLAY=:0`) when possible; logic that cannot be exercised in a headless run is covered by unit tests.
+
+## M1 — Theme system
+
+- Added a central `Theme` struct in `ide/src/theme.rs` with two variants:
+  - Dark: Cinema Noir Gold.
+  - Light: Paper Gold.
+- Each theme carries editor, panel, border, text, accent, status colors and a terminal palette (16 ANSI colors plus foreground, background, cursor, selection).
+- Replaced all hardcoded UI color constants with accessors that read the active theme. `theme.rs` is the only file that defines colors.
+- Added a theme toggle button in the top bar, a Dark/Light selector in Settings -> Appearance, and a `Toggle Theme` command palette entry. The mode is persisted in `settings.toml` under `theme = "dark" | "light"`.
+- `cargo check --manifest-path ide/Cargo.toml --offline` passed.

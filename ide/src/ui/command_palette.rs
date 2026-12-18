@@ -4,6 +4,7 @@ use eframe::egui::{self, Align2, RichText};
 
 const COMMANDS: &[&str] = &[
     "Open Settings",
+    "Toggle Theme",
     "Toggle Sidebar",
     "Toggle Bottom Panel",
     "nth: Sync Now",
@@ -40,7 +41,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
             let q = app.palette_query.to_lowercase();
             for c in COMMANDS.iter().filter(|c| c.to_lowercase().contains(&q)) {
                 if ui
-                    .selectable_label(false, RichText::new(*c).color(theme::TEXT))
+                    .selectable_label(false, RichText::new(*c).color(theme::text()))
                     .clicked()
                 {
                     run = Some(c);
@@ -50,6 +51,7 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
     if let Some(cmd) = run {
         match cmd {
             "Open Settings" => app.show_settings = true,
+            "Toggle Theme" => app.toggle_theme(),
             "Toggle Sidebar" => app.settings.layout.sidebar_visible ^= true,
             "Toggle Bottom Panel" => app.settings.layout.bottom_panel_visible ^= true,
             "nth: Toggle Automatic Sync" => app.toggle_nth_auto_sync(),
