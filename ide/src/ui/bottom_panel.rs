@@ -25,8 +25,15 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                 } else {
                     format!("Problems ({})", app.lint_diagnostics.len())
                 };
-                let tabs: [(&str, BottomTab, Option<egui::Color32>); 4] = [
+                let running_count = app.processes.records.iter().filter(|r| r.running).count();
+                let processes_label = if running_count > 0 {
+                    format!("Processes ({running_count})")
+                } else {
+                    "Processes".to_string()
+                };
+                let tabs: [(&str, BottomTab, Option<egui::Color32>); 5] = [
                     ("Terminal", BottomTab::Terminal, None),
+                    (&processes_label, BottomTab::Processes, None),
                     (
                         &problems_label,
                         BottomTab::Problems,
@@ -70,55 +77,10 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
             ui.separator();
             match app.bottom_tab {
                 BottomTab::Terminal => {
-                    ui.label(
-                        RichText::new(format!("Working directory: {}", app.project_root.display()))
-                            .small()
-                            .color(theme::text_muted()),
-                    );
-                    egui::Frame::new()
-                        .fill(theme::bg_base())
-                        .stroke(egui::Stroke::new(1.0, theme::border_soft()))
-                        .corner_radius(6.0)
-                        .inner_margin(6.0)
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .stick_to_bottom(true)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut app.terminal_output)
-                                            .font(egui::TextStyle::Monospace)
-                                            .text_color(theme::text_muted())
-                                            .desired_width(f32::INFINITY)
-                                            .interactive(false),
-                                    );
-                                });
-                        });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("›").monospace().color(theme::gold_bright()));
-                        let response = ui.add_enabled(
-                            !app.terminal_running,
-                            egui::TextEdit::singleline(&mut app.terminal_input)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("Run a shell command in the project folder"),
-                        );
-                        let run = if app.terminal_running {
-                            if ui.button("Stop").clicked() {
-                                app.stop_terminal_command();
-                            }
-                            false
-                        } else {
-                            ui.button("Run").clicked()
-                        };
-                        if (run
-                            || response.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                            && !app.terminal_running
-                        {
-                            app.run_terminal_command();
-                        }
-                    });
+                    crate::ui::terminal_view::show(app, ui);
+                }
+                BottomTab::Processes => {
+                    crate::ui::process_panel::show(app, ui);
                 }
                 BottomTab::Problems => {
                     let mut start_project = false;

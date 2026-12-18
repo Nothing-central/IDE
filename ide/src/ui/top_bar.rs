@@ -39,6 +39,16 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     .show(ui, |ui| {
                         ui.label(RichText::new(project_name).small().color(theme::text_muted()));
                     });
+                ui.menu_button("⋯", |ui| {
+                    if ui.button("New Project…").clicked() {
+                        app.open_new_project();
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("More actions");
+                ui.add_space(6.0);
+                crate::ui::run_toolbar::show(app, ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Settings").clicked() {
                         app.show_settings = true;
@@ -76,6 +86,36 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         app.show_palette = true;
                     }
                 });
+            });
+        });
+}
+
+pub fn show_node_banner(app: &mut IdeApp, ui: &mut egui::Ui) {
+    if app.node.available {
+        return;
+    }
+    egui::Panel::top("node_banner")
+        .frame(
+            egui::Frame::new()
+                .fill(theme::warn())
+                .inner_margin(egui::Margin::symmetric(12, 6)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(
+                    RichText::new(crate::node::INSTALL_NODE_MESSAGE)
+                        .small()
+                        .color(theme::bg_deepest()),
+                );
+                if ui.button("Install Node").clicked() {
+                    match crate::process::open_in_browser("https://nodejs.org") {
+                        Ok(()) => {
+                            app.status_message =
+                                Some(("Opened https://nodejs.org in browser".into(), false))
+                        }
+                        Err(error) => app.status_message = Some((error, true)),
+                    }
+                }
             });
         });
 }

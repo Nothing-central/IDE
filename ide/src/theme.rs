@@ -404,13 +404,17 @@ mod tests {
 
     #[test]
     fn mode_round_trips_through_settings_text() {
+        #[derive(Serialize, Deserialize, PartialEq, Debug)]
+        struct Wrapper {
+            theme: ThemeMode,
+        }
         let dark = ThemeMode::Dark;
         let light = ThemeMode::Light;
         assert_eq!(dark.toggled(), light);
         assert_eq!(light.toggled(), dark);
-        let text = toml::to_string(&light).unwrap();
-        let parsed: ThemeMode = toml::from_str(&text).unwrap();
-        assert_eq!(parsed, light);
+        let text = toml::to_string(&Wrapper { theme: light }).unwrap();
+        let parsed: Wrapper = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.theme, light);
     }
 
     #[test]

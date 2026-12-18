@@ -25,6 +25,7 @@ pub enum SidebarTab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BottomTab {
     Terminal,
+    Processes,
     Problems,
     Gradle,
     Logcat,
@@ -81,10 +82,20 @@ pub struct IdeApp {
     pub search_query: String,
     pub search_cached_query: String,
     pub search_results: Vec<(PathBuf, usize, String)>,
+    pub terminal: crate::terminal::TerminalState,
     pub open_folder_path: String,
     pub status_message: Option<(String, bool)>,
     pub project_root: PathBuf,
-    pub file_icons: FileIcons,
+    pub icons: crate::icons::IconCache,
+    pub show_quick_open: bool,
+    pub quick_open_query: String,
+    pub quick_open_files: Vec<PathBuf>,
+    pub templates: Vec<crate::templates::TemplateManifest>,
+    pub wizard: crate::scaffold::NewProjectWizard,
+    pub processes: crate::process::ProcessManager,
+    pub run_configs: Vec<crate::templates::RunConfig>,
+    pub run_config_index: usize,
+    pub node: crate::node::NodeInfo,
 }
 
 pub enum TerminalEvent {
@@ -93,38 +104,20 @@ pub enum TerminalEvent {
     Finished(String),
 }
 
-pub struct FileIcons {
-    pub folder: egui::TextureHandle,
-    pub folder_open: egui::TextureHandle,
-    pub file: egui::TextureHandle,
-}
-
 impl IdeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let project_root = detect_project_root();
+        let node = crate::node::detect_node();
+        crate::node::apply_node_version(&node);
+        let templates = crate::templates::load_templates();
+        let run_configs = crate::templates::load_run_configs(&project_root);
         let settings = Settings::load();
         theme::set_mode(settings.theme);
         theme::apply(&cc.egui_ctx);
         let nth_snapshot = nth_embed::read_project_snapshot(&project_root);
         let (nth_tx, nth_rx) = mpsc::channel();
         let (lint_tx, lint_rx) = mpsc::channel();
-        let file_icons = FileIcons {
-            folder: load_icon(
-                &cc.egui_ctx,
-                "material-folder",
-                include_bytes!("../assets/material-icons/folder.png"),
-            ),
-            folder_open: load_icon(
-                &cc.egui_ctx,
-                "material-folder-open",
-                include_bytes!("../assets/material-icons/folder_open.png"),
-            ),
-            file: load_icon(
-                &cc.egui_ctx,
-                "material-text-snippet",
-                include_bytes!("../assets/material-icons/text_snippet.png"),
-            ),
-        };
+        let terminal = crate::terminal::TerminalState::new(&project_root, &cc.egui_ctx);
         let mut app = Self {
             settings,
             sidebar_tab: SidebarTab::Files,
@@ -164,10 +157,20 @@ impl IdeApp {
             search_query: String::new(),
             search_cached_query: String::new(),
             search_results: Vec::new(),
+            terminal,
             open_folder_path: project_root.display().to_string(),
             status_message: None,
             project_root,
-            file_icons,
+            icons: crate::icons::IconCache::new(),
+            show_quick_open: false,
+            quick_open_query: String::new(),
+            quick_open_files: Vec::new(),
+            templates,
+            wizard: crate::scaffold::NewProjectWizard::new(),
+            processes: crate::process::ProcessManager::new(),
+            run_configs,
+            run_config_index: 0,
+            node,
         };
         if app.settings.nth.enable_auto_sync
             && app.nth_snapshot.has_package_json
@@ -176,6 +179,170 @@ impl IdeApp {
             app.start_nth_sync("Auto sync");
         }
         app
+    }
+
+    pub fn open_quick_open(&mut self) {
+        self.quick_open_files = scan_project_files(&self.project_root);
+        self.quick_open_query.clear();
+        self.show_quick_open = true;
+    }
+
+    pub fn open_new_project(&mut self) {
+        self.wizard.open(&self.templates);
+    }
+
+    pub fn refresh_run_configs(&mut self) {
+        let configs = crate::templates::load_run_configs(&self.project_root);
+        let changes = configs.len() != self.run_configs.len()
+            || configs
+                .iter()
+                .zip(self.run_configs.iter())
+                .any(|(a, b)| a.name != b.name || a.script != b.script || a.program != b.program);
+        self.run_configs = configs;
+        if self.run_configs.is_empty() {
+            self.run_config_index = 0;
+        } else if self.run_config_index >= self.run_configs.len() || changes {
+            // Prefer the first non-build configuration (for example dev).
+            self.run_config_index = self
+                .run_configs
+                .iter()
+                .position(|config| !config.build)
+                .unwrap_or(0);
+        }
+    }
+
+    pub fn build_config_index(&self) -> Option<usize> {
+        self.run_configs
+            .iter()
+            .position(|config| config.build)
+    }
+
+    pub fn run_selected_config(&mut self) {
+        let Some(config) = self.run_configs.get(self.run_config_index).cloned() else {
+            self.status_message = Some(("No run configuration for this folder".into(), true));
+            return;
+        };
+        self.spawn_run_config(&config);
+    }
+
+    pub fn run_build_config(&mut self) {
+        let Some(index) = self.build_config_index() else {
+            self.status_message = Some(("No build configuration for this folder".into(), true));
+            return;
+        };
+        if let Some(config) = self.run_configs.get(index).cloned() {
+            self.spawn_run_config(&config);
+        }
+    }
+
+    fn spawn_run_config(&mut self, config: &crate::templates::RunConfig) {
+        let cwd = self.project_root.clone();
+        if let Some(script) = &config.script {
+            if crate::templates::lookup_package_script(&cwd, script).is_none() {
+                self.status_message = Some((
+                    format!("package.json has no \"{script}\" script"),
+                    true,
+                ));
+                return;
+            }
+        }
+        self.processes.spawn_run_config(config, &cwd);
+        self.bottom_tab = BottomTab::Processes;
+        self.settings.layout.bottom_panel_visible = true;
+        self.status_message = Some((format!("Started {}", config.name), false));
+    }
+
+    pub fn selected_config_record(&self) -> Option<crate::process::ProcessRecord> {
+        let name = self
+            .run_configs
+            .get(self.run_config_index.min(self.run_configs.len().saturating_sub(1)))
+            .map(|config| config.name.clone())?;
+        if let Some(record) = self
+            .processes
+            .selected
+            .and_then(|id| self.processes.record(id))
+            .filter(|record| record.name == name)
+        {
+            return Some(record.clone());
+        }
+        self.processes
+            .records
+            .iter()
+            .rev()
+            .find(|record| record.name == name)
+            .cloned()
+    }
+
+    pub fn selected_config_running(&self) -> bool {
+        self.selected_config_record()
+            .map(|record| record.running)
+            .unwrap_or(false)
+    }
+
+    pub fn selected_config_url(&self) -> Option<String> {
+        self.selected_config_record().and_then(|record| record.url)
+    }
+
+    pub fn stop_selected_process(&mut self) {
+        if let Some(record) = self.selected_config_record() {
+            if record.running {
+                self.processes.stop(record.id);
+                self.status_message = Some((format!("Stop requested for {}", record.name), false));
+                return;
+            }
+        }
+        self.stop_processes();
+    }
+
+    pub fn stop_processes(&mut self) {
+        self.processes.stop_all();
+        self.status_message = Some(("Stop requested for running processes".into(), false));
+    }
+
+    pub fn open_process_url(&mut self) {
+        let url = self
+            .selected_config_url()
+            .or_else(|| {
+                self.processes
+                    .selected
+                    .and_then(|id| self.processes.record(id))
+                    .and_then(|record| record.url.clone())
+            })
+            .or_else(|| {
+                self.processes
+                    .records
+                    .iter()
+                    .rev()
+                    .find_map(|record| record.url.clone())
+            });
+        let Some(url) = url else {
+            self.status_message = Some(("No local URL detected yet".into(), true));
+            return;
+        };
+        match crate::process::open_in_browser(&url) {
+            Ok(()) => self.status_message = Some((format!("Opened {url} in browser"), false)),
+            Err(error) => self.status_message = Some((error, true)),
+        }
+    }
+
+    pub fn poll_processes(&mut self) {
+        self.processes.poll();
+    }
+
+    pub fn poll_wizard(&mut self) {
+        let had_dir = self.wizard.created_dir.is_some();
+        self.wizard.poll();
+        if !had_dir {
+            if let Some(dir) = self.wizard.created_dir.clone() {
+                if dir != self.project_root {
+                    self.open_folder(&dir);
+                }
+                self.status_message = Some((
+                    format!("Created project at {}", dir.display()),
+                    false,
+                ));
+            }
+        }
     }
 
     pub fn toggle_theme(&mut self) {
@@ -238,6 +405,7 @@ impl IdeApp {
                 self.status_message = Some((format!("Opened folder {}", path.display()), false));
                 self.clear_nth_project_state();
                 self.refresh_nth_snapshot();
+                self.refresh_run_configs();
                 if self.settings.nth.enable_auto_sync
                     && self.nth_snapshot.has_package_json
                     && !self.nth_snapshot.is_synced()
@@ -275,6 +443,7 @@ impl IdeApp {
                     .is_some_and(|name| matches!(name, "package.json" | "package-lock.json"))
                 {
                     self.refresh_nth_snapshot();
+                    self.refresh_run_configs();
                     if self.settings.nth.enable_auto_sync
                         && self.nth_snapshot.has_package_json
                         && !self.nth_snapshot.is_synced()
@@ -445,13 +614,37 @@ impl IdeApp {
     }
 }
 
-fn load_icon(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
-    let image = image::load_from_memory(bytes)
-        .expect("bundled Material icon PNG must be readable")
-        .into_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-    ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
+pub fn scan_project_files(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 10 || out.len() >= 2000 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= 2000 {
+                break;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".git" | "node_modules" | "target" | ".next" | ".cache" | "dist" | "build" | ".nth-cache"
+                ) {
+                    continue;
+                }
+                walk(&path, depth + 1, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, 0, &mut files);
+    files.sort();
+    files
 }
 
 fn detect_project_root() -> PathBuf {
@@ -471,12 +664,21 @@ impl eframe::App for IdeApp {
         self.poll_terminal();
         self.poll_nth();
         self.poll_lint();
-        if self.terminal_running || self.nth_busy || self.pkg_search_busy || self.lint_busy {
+        self.poll_processes();
+        self.poll_wizard();
+        if self.terminal_running
+            || self.nth_busy
+            || self.pkg_search_busy
+            || self.lint_busy
+            || self.processes.any_running()
+            || self.wizard.creating
+        {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        let (palette, settings, sidebar, bottom, save, open_folder) = ctx.input(|i| {
+        let (palette, quick_open, settings, sidebar, bottom, save, open_folder) = ctx.input(|i| {
             (
                 i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::P),
+                i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::P),
                 i.modifiers.command && i.key_pressed(egui::Key::Comma),
                 i.modifiers.command && i.key_pressed(egui::Key::B),
                 i.modifiers.command && i.key_pressed(egui::Key::J),
@@ -486,6 +688,13 @@ impl eframe::App for IdeApp {
         });
         if palette {
             self.show_palette = !self.show_palette;
+        }
+        if quick_open {
+            if self.show_quick_open {
+                self.show_quick_open = false;
+            } else {
+                self.open_quick_open();
+            }
         }
         if settings {
             self.show_settings = !self.show_settings;
@@ -512,6 +721,7 @@ impl eframe::App for IdeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui::status_bar::show(self, ui);
         ui::top_bar::show(self, ui);
+        ui::top_bar::show_node_banner(self, ui);
         ui::activity_bar::show(self, ui);
         if self.settings.layout.sidebar_visible {
             ui::sidebar::show(self, ui);
@@ -526,10 +736,14 @@ impl eframe::App for IdeApp {
 
         ui::nth_toast::show(self, ctx);
         ui::command_palette::show(self, ctx);
+        ui::quick_open::show(self, ctx);
+        ui::new_project::show(self, ctx);
         ui::settings_window::show(self, ctx);
     }
 
     fn on_exit(&mut self) {
+        self.terminal.kill_all();
+        self.processes.stop_all();
         self.stop_terminal_command();
         self.settings.save();
     }

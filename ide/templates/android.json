@@ -1,0 +1,36 @@
+{
+  "id": "android-kotlin",
+  "category": "Android",
+  "category_order": 90,
+  "order": 10,
+  "name": "Android App (Kotlin · Gradle)",
+  "description": "Minimal single-activity Android project with Gradle Kotlin DSL.",
+  "icon": "android",
+  "default_project_name": "MyAndroidApp",
+  "questions": [
+    {
+      "id": "package",
+      "prompt": "Package name",
+      "type": "text",
+      "default": "com.example.myapp"
+    },
+    {
+      "id": "app_name",
+      "prompt": "App name",
+      "type": "text",
+      "default": "My App"
+    }
+  ],
+  "files": {
+    "settings.gradle.kts": "pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\ndependencyResolutionManagement {\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\nrootProject.name = \"{{projectName}}\"\ninclude(\":app\")\n",
+    "build.gradle.kts": "plugins {\n    id(\"com.android.application\") version \"8.7.0\" apply false\n    id(\"org.jetbrains.kotlin.android\") version \"2.0.21\" apply false\n}\n",
+    "gradle.properties": "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nkotlin.code.style=official\n",
+    "app/build.gradle.kts": "plugins {\n    id(\"com.android.application\")\n    id(\"org.jetbrains.kotlin.android\")\n}\n\nandroid {\n    namespace = \"{{q:package}}\"\n    compileSdk = 35\n\n    defaultConfig {\n        applicationId = \"{{q:package}}\"\n        minSdk = 24\n        targetSdk = 35\n        versionCode = 1\n        versionName = \"1.0\"\n    }\n}\n",
+    "app/src/main/AndroidManifest.xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <application android:label=\"{{q:app_name}}\">\n        <activity android:name=\".MainActivity\" android:exported=\"true\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\" />\n                <category android:name=\"android.intent.category.LAUNCHER\" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n",
+    "app/src/main/java/{{q:package_path}}/MainActivity.kt": "package {{q:package}}\n\nimport android.app.Activity\nimport android.os.Bundle\nimport android.widget.TextView\n\nclass MainActivity : Activity() {\n    override fun onCreate(savedInstanceState: Bundle?) {\n        super.onCreate(savedInstanceState)\n        setContentView(TextView(this).apply { text = \"{{q:app_name}}\" })\n    }\n}\n",
+    ".gitignore": ".gradle/\nbuild/\nlocal.properties\n.idea/\n"
+  },
+  "run_configs": [
+    { "name": "assembleDebug", "program": "gradle", "args": ["assembleDebug"], "build": true }
+  ]
+}

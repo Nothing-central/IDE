@@ -48,6 +48,12 @@ fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
         .fill(theme::bg_panel())
         .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
+            let light = theme::mode() == crate::theme::ThemeMode::Light;
+            let tab_names: Vec<String> = app.files.iter().map(|f| f.name.clone()).collect();
+            let tab_icons: Vec<Option<egui::TextureHandle>> = tab_names
+                .iter()
+                .map(|name| app.icons.file_icon(ui.ctx(), name, light, 15.0))
+                .collect();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let mut close: Option<usize> = None;
@@ -66,7 +72,16 @@ fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
                     };
                     let tab_response = ui
                         .horizontal(|ui| {
-                            ui.label(RichText::new(badge).small().strong().color(badge_color));
+                            if let Some(texture) = &tab_icons[i] {
+                                ui.add(
+                                    egui::Image::new(texture)
+                                        .fit_to_exact_size(egui::vec2(15.0, 15.0)),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(badge).small().strong().color(badge_color),
+                                );
+                            }
                             ui.selectable_label(active, RichText::new(label).color(color))
                         })
                         .inner;
@@ -103,12 +118,24 @@ fn header(app: &mut IdeApp, ui: &mut egui::Ui) {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| name.clone());
     let (badge, badge_color) = theme::file_badge(&name);
+    let light = theme::mode() == crate::theme::ThemeMode::Light;
+    let icon = app
+        .icons
+        .file_icon(ui.ctx(), &name, light, 16.0);
+    let header_ctx = ui.ctx().clone();
+    let _ = &header_ctx;
     egui::Frame::new()
         .fill(theme::bg_base())
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(badge).small().strong().color(badge_color));
+                if let Some(texture) = &icon {
+                    ui.add(
+                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                    );
+                } else {
+                    ui.label(RichText::new(badge).small().strong().color(badge_color));
+                }
                 ui.label(RichText::new(&name).strong().color(theme::text()));
                 ui.label(
                     RichText::new(format!("· {relative}"))
@@ -192,6 +219,10 @@ fn welcome(app: &mut IdeApp, ui: &mut egui::Ui) {
                         {
                             app.open_folder(&path);
                         }
+                    }
+                    ui.add_space(6.0);
+                    if ui.button("New project…").clicked() {
+                        app.open_new_project();
                     }
                     ui.add_space(14.0);
                     ui.separator();

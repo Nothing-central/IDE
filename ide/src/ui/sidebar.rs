@@ -68,21 +68,23 @@ fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
         ui.make_persistent_id(("project-root", &root)),
         true,
     );
-    let root_icon = if state.is_open() {
-        &app.file_icons.folder_open
-    } else {
-        &app.file_icons.folder
-    };
+    let light = theme::mode() == crate::theme::ThemeMode::Light;
+    let root_icon = app
+        .icons
+        .folder_icon(ui.ctx(), &project_name, state.is_open(), true, light, 16.0);
+    let root_name = project_name.clone();
     state
         .show_header(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::Image::new(root_icon)
-                        .fit_to_exact_size(egui::vec2(16.0, 16.0))
-                        .tint(theme::gold_bright()),
-                );
+                if let Some(texture) = &root_icon {
+                    ui.add(
+                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                    );
+                } else {
+                    ui.label(RichText::new("▸").color(theme::gold_bright()));
+                }
                 ui.label(
-                    egui::RichText::new(project_name)
+                    egui::RichText::new(root_name)
                         .strong()
                         .color(theme::gold_bright()),
                 );
@@ -222,19 +224,21 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                 ui.make_persistent_id(("project-directory", &path)),
                 depth < 1,
             );
-            let icon = if state.is_open() {
-                &app.file_icons.folder_open
-            } else {
-                &app.file_icons.folder
-            };
+            let light = theme::mode() == crate::theme::ThemeMode::Light;
+            let icon = app
+                .icons
+                .folder_icon(ui.ctx(), &name, state.is_open(), false, light, 16.0);
             state
                 .show_header(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(
-                            egui::Image::new(icon)
-                                .fit_to_exact_size(egui::vec2(16.0, 16.0))
-                                .tint(theme::gold_dim()),
-                        );
+                        if let Some(texture) = &icon {
+                            ui.add(
+                                egui::Image::new(texture)
+                                    .fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                            );
+                        } else {
+                            ui.label(RichText::new("▸").color(theme::text_muted()));
+                        }
                         ui.label(egui::RichText::new(name).color(theme::text()));
                     });
                 })
@@ -245,7 +249,9 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let (_, badge_color) = theme::file_badge(&name);
+            let light = theme::mode() == crate::theme::ThemeMode::Light;
+            let (badge, badge_color) = theme::file_badge(&name);
+            let icon = app.icons.file_icon(ui.ctx(), &name, light, 16.0);
             let active = app
                 .files
                 .get(app.active_file)
@@ -253,11 +259,13 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                 == Some(path.as_path());
             let row = ui.horizontal(|ui| {
                 ui.add_space((depth as f32) * 10.0);
-                ui.add(
-                    egui::Image::new(&app.file_icons.file)
-                        .fit_to_exact_size(egui::vec2(16.0, 16.0))
-                        .tint(badge_color),
-                );
+                if let Some(texture) = &icon {
+                    ui.add(
+                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                    );
+                } else {
+                    ui.label(RichText::new(badge).small().strong().color(badge_color));
+                }
                 ui.selectable_label(
                     active,
                     egui::RichText::new(&name).color(if active {

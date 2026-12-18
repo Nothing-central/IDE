@@ -4,7 +4,13 @@ use eframe::egui::{self, Align2, RichText};
 
 const COMMANDS: &[&str] = &[
     "Open Settings",
+    "Quick Open File",
+    "New Project…",
     "Toggle Theme",
+    "Terminal: New Terminal",
+    "Terminal: Split Right",
+    "Terminal: Split Down",
+    "Terminal: Close Pane",
     "Toggle Sidebar",
     "Toggle Bottom Panel",
     "nth: Sync Now",
@@ -51,7 +57,37 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
     if let Some(cmd) = run {
         match cmd {
             "Open Settings" => app.show_settings = true,
+            "Quick Open File" => app.open_quick_open(),
+            "New Project…" => app.open_new_project(),
+            "Android: New Project" => {
+                app.open_new_project();
+                app.wizard.category = Some("Android".into());
+            }
             "Toggle Theme" => app.toggle_theme(),
+            "Terminal: New Terminal" => {
+                let cwd = app.project_root.clone();
+                let ctx = ctx.clone();
+                app.terminal.new_tab(&cwd, &ctx);
+                app.settings.layout.bottom_panel_visible = true;
+                app.bottom_tab = crate::app::BottomTab::Terminal;
+            }
+            "Terminal: Split Right" => {
+                let cwd = app.project_root.clone();
+                let start = ctx.clone();
+                app.terminal
+                    .split_focused(crate::terminal::SplitDirection::Horizontal, &cwd, &start);
+                app.settings.layout.bottom_panel_visible = true;
+                app.bottom_tab = crate::app::BottomTab::Terminal;
+            }
+            "Terminal: Split Down" => {
+                let cwd = app.project_root.clone();
+                let start = ctx.clone();
+                app.terminal
+                    .split_focused(crate::terminal::SplitDirection::Vertical, &cwd, &start);
+                app.settings.layout.bottom_panel_visible = true;
+                app.bottom_tab = crate::app::BottomTab::Terminal;
+            }
+            "Terminal: Close Pane" => app.terminal.close_focused(),
             "Toggle Sidebar" => app.settings.layout.sidebar_visible ^= true,
             "Toggle Bottom Panel" => app.settings.layout.bottom_panel_visible ^= true,
             "nth: Toggle Automatic Sync" => app.toggle_nth_auto_sync(),
@@ -63,7 +99,11 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
             "ESLint: Lint Active File" => app.lint_active_file(),
             "ESLint: Lint Project" => app.start_eslint(None),
             "Save File" => app.save_active_file(),
-            _ => {} // TODO: wire remaining commands
+            "Git: Commit" => {
+                app.sidebar_tab = crate::app::SidebarTab::Git;
+                app.settings.layout.sidebar_visible = true;
+            }
+            _ => {}
         }
         app.show_palette = false;
         app.palette_query.clear();

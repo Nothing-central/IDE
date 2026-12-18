@@ -70,6 +70,15 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                                 .strong()
                                 .color(theme::text()),
                         );
+                        let node_line = if app.node.available {
+                            format!(
+                                "Node.js {} · NTH_PROCESS_VERSION set",
+                                app.node.version.as_deref().unwrap_or("unknown")
+                            )
+                        } else {
+                            "Node.js not found · install Node from https://nodejs.org".to_string()
+                        };
+                        ui.label(RichText::new(node_line).small().color(theme::text_muted()));
                         ui.label(
                             RichText::new(format!(
                                 "Project: {}",

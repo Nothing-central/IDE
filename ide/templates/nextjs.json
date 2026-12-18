@@ -1,0 +1,114 @@
+{
+  "id": "nextjs",
+  "category": "Web Service",
+  "category_order": 10,
+  "order": 10,
+  "name": "Next.js",
+  "description": "React framework with App Router, TypeScript, Tailwind CSS and ESLint or Biome. Flags come from create-next-app --help.",
+  "icon": "next",
+  "default_project_name": "my-next-app",
+  "questions": [
+    {
+      "id": "typescript",
+      "prompt": "Use TypeScript?",
+      "type": "bool",
+      "default": true,
+      "true_flag": "--ts",
+      "false_flag": "--js"
+    },
+    {
+      "id": "linter",
+      "prompt": "Linter",
+      "type": "choice",
+      "default": "eslint",
+      "options": [
+        { "label": "ESLint", "value": "eslint", "args": ["--eslint", "--no-biome"] },
+        { "label": "Biome", "value": "biome", "args": ["--biome", "--no-eslint"] },
+        { "label": "None", "value": "none", "args": ["--no-eslint", "--no-biome"] }
+      ]
+    },
+    {
+      "id": "tailwind",
+      "prompt": "Use Tailwind CSS?",
+      "type": "bool",
+      "default": true,
+      "true_flag": "--tailwind",
+      "false_flag": "--no-tailwind"
+    },
+    {
+      "id": "src_dir",
+      "prompt": "Use a src/ directory?",
+      "type": "bool",
+      "default": true,
+      "true_flag": "--src-dir",
+      "false_flag": "--no-src-dir"
+    },
+    {
+      "id": "app_router",
+      "prompt": "Use App Router? (off = Pages Router)",
+      "type": "bool",
+      "default": true,
+      "true_flag": "--app",
+      "false_flag": "--no-app"
+    },
+    {
+      "id": "bundler",
+      "prompt": "Bundler",
+      "type": "choice",
+      "default": "turbopack",
+      "options": [
+        { "label": "Turbopack (default)", "value": "turbopack", "args": [] },
+        { "label": "Rspack", "value": "rspack", "args": ["--rspack"] }
+      ]
+    },
+    {
+      "id": "import_alias",
+      "prompt": "Import alias (empty = no alias)",
+      "type": "text",
+      "default": "@/*",
+      "flag": "--import-alias",
+      "placeholder": "@/*"
+    },
+    {
+      "id": "react_compiler",
+      "prompt": "Enable React Compiler?",
+      "type": "bool",
+      "default": false,
+      "true_flag": "--react-compiler"
+    },
+    {
+      "id": "empty",
+      "prompt": "Start with an empty project?",
+      "type": "bool",
+      "default": false,
+      "true_flag": "--empty"
+    }
+  ],
+  "command": {
+    "program": "npx",
+    "args": [
+      "--yes",
+      "create-next-app@latest",
+      "{projectDir}",
+      "--skip-install",
+      "--use-npm",
+      "--disable-git",
+      "--yes",
+      "{q:typescript}",
+      "{q:linter}",
+      "{q:tailwind}",
+      "{q:src_dir}",
+      "{q:app_router}",
+      "{q:bundler}",
+      "{q:import_alias}",
+      "{q:react_compiler}",
+      "{q:empty}"
+    ]
+  },
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "build", "script": "build", "build": true },
+    { "name": "start", "script": "start", "url": true }
+  ]
+}
