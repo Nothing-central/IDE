@@ -85,6 +85,11 @@ fn installs_a_local_directory_dependency() {
     // Directory specs install as a link, like npm.
     assert!(project.join("node_modules/local-pkg/package.json").exists());
     assert!(project.join("node_modules/.bin/local-cli").exists());
+    #[cfg(windows)]
+    {
+        assert!(project.join("node_modules/.bin/local-cli.cmd").exists());
+        assert!(project.join("node_modules/.bin/local-cli.ps1").exists());
+    }
 
     let lock = read_json(&project.join("package-lock.json"));
     assert_eq!(lock["lockfileVersion"], 3);

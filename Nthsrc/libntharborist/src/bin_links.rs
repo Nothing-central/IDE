@@ -118,7 +118,8 @@ fn link_gently(path: &Path, abs_from: &Path, to: &Path, force: bool) -> io::Resu
             remove_link(to)?;
         }
         Ok(_) => {
-            if !force {
+            let ours = cfg!(windows) && windows_shim_is_ours(to, &from);
+            if !ours && !force {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("cannot overwrite {} with a bin link", to.display()),
@@ -166,6 +167,37 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 fn remove_if_exists(path: &Path) {
     let _ = fs::remove_file(path);
+}
+
+/// On Windows the base bin, `.cmd`, and `.ps1` shims are regular files, not
+/// symlinks. Treat an existing file as ours only when it is a shim for this
+/// same target, so a reinstall can replace it and a foreign file still fails.
+fn windows_shim_is_ours(to: &Path, from: &Path) -> bool {
+    let sh_target = from.to_string_lossy().replace('\\', "/");
+    let win_target = sh_target.replace('/', "\\");
+    let Ok(base) = fs::read_to_string(to) else {
+        return false;
+    };
+    if !base.starts_with("#!/bin/sh") || !base.contains(&sh_target) {
+        return false;
+    }
+    match fs::read_to_string(with_suffix(to, ".cmd")) {
+        Ok(cmd) if !(cmd.starts_with("@ECHO off") && cmd.contains(&win_target)) => return false,
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    match fs::read_to_string(with_suffix(to, ".ps1")) {
+        Ok(ps1)
+            if !(ps1.starts_with("#!/usr/bin/env pwsh") && ps1.contains(&sh_target)) =>
+        {
+            return false;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    true
 }
 
 /// Write the sh script plus the `.cmd` and `.ps1` shims, like `cmd-shim`.
@@ -307,6 +339,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn links_bins_and_fixes_mode() {
         let dir = tempfile::tempdir().unwrap();
@@ -392,5 +425,119 @@ mod tests {
             .join(".bin")
             .join("foo")
             .exists());
+    }
+
+    #[cfg(windows)]
+    fn powershell() -> std::process::Command {
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
+        command
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cmd_and_ps1_shims_run_a_node_script_and_can_be_relinked() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("node_modules").join("foo");
+        fs::create_dir_all(&pkg).unwrap();
+        let script = pkg.join("cli.js");
+        fs::write(
+            &script,
+            "#!/usr/bin/env node\nconsole.log(process.argv.slice(2).join(','))\n",
+        )
+        .unwrap();
+        let package = json!({"name": "foo", "bin": {"foo": "cli.js"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        let to = dir.path().join("node_modules").join(".bin").join("foo");
+
+        link_bins(&package, &pkg, false, false, false).unwrap();
+        // A second link over our own shims must replace them instead of EEXIST.
+        link_bins(&package, &pkg, false, false, false).unwrap();
+
+        let cmd_path = with_suffix(&to, ".cmd");
+        let ps1_path = with_suffix(&to, ".ps1");
+        assert!(fs::read_to_string(&cmd_path).unwrap().contains("\r\n"));
+        assert!(fs::read_to_string(&ps1_path)
+            .unwrap()
+            .starts_with("#!/usr/bin/env pwsh"));
+        assert!(!fs::symlink_metadata(&to)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        let cmd_output = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg(&cmd_path)
+            .args(["one", "two"])
+            .output()
+            .unwrap();
+        assert!(
+            cmd_output.status.success(),
+            "cmd stderr: {}",
+            String::from_utf8_lossy(&cmd_output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&cmd_output.stdout).trim(),
+            "one,two"
+        );
+
+        let ps_output = powershell()
+            .arg(&ps1_path)
+            .args(["one", "two"])
+            .output()
+            .unwrap();
+        assert!(
+            ps_output.status.success(),
+            "ps1 stderr: {}",
+            String::from_utf8_lossy(&ps_output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ps_output.stdout).trim(),
+            "one,two"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_long_paths_create_and_relink_cmd_and_ps1_shims() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut base = dir.path().to_path_buf();
+        for index in 0..8 {
+            base.push(format!("long_directory_{index}_{}", "x".repeat(32)));
+        }
+        assert!(
+            base.as_os_str().len() > 260,
+            "path is only {} bytes",
+            base.as_os_str().len()
+        );
+        let pkg = base.join("node_modules").join("long-pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        let script = pkg.join("cli.js");
+        fs::write(&script, "#!/usr/bin/env node\r\nconsole.log(1)\r\n").unwrap();
+        let package = json!({"name": "long-pkg", "bin": {"long-bin": "cli.js"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        let to = base.join("node_modules").join(".bin").join("long-bin");
+
+        link_bins(&package, &pkg, false, false, false).unwrap();
+        link_bins(&package, &pkg, false, false, false).unwrap();
+
+        assert!(fs::read_to_string(&script)
+            .unwrap()
+            .starts_with("#!/usr/bin/env node\n"));
+        let cmd_path = with_suffix(&to, ".cmd");
+        let ps1_path = with_suffix(&to, ".ps1");
+        let cmd = fs::read_to_string(&cmd_path).unwrap();
+        let ps1 = fs::read_to_string(&ps1_path).unwrap();
+        assert!(cmd.contains("long-pkg\\cli.js"), "cmd: {cmd}");
+        assert!(ps1.contains("../long-pkg/cli.js"), "ps1: {ps1}");
+        assert!(to.is_file() && cmd_path.is_file() && ps1_path.is_file());
+        assert!(!fs::symlink_metadata(&to)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }

@@ -260,11 +260,27 @@ fn find_bin(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
 fn find_any_bin(dir: &Path, name: &str) -> Option<PathBuf> {
     let short = name.rsplit('/').next().unwrap_or(name);
     let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let file = entry.path();
-        if !file.is_file() {
-            continue;
-        }
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|file| file.is_file())
+        .collect();
+    if cfg!(windows) {
+        files.sort_by_key(|file| {
+            let ext = file
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase);
+            match ext.as_deref() {
+                Some("cmd") => 0,
+                Some("exe") => 1,
+                Some("bat") => 2,
+                Some("ps1") => 3,
+                _ => 4,
+            }
+        });
+    }
+    for file in files {
         let stem = file.file_name()?.to_string_lossy();
         if stem == short || stem.split('.').next() == Some(short) {
             return Some(file);
@@ -274,13 +290,16 @@ fn find_any_bin(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn bin_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
-    let mut candidates = vec![dir.join(name)];
     if cfg!(windows) {
-        for extension in ["cmd", "exe", "bat", "ps1"] {
-            candidates.push(dir.join(format!("{name}.{extension}")));
-        }
+        let mut candidates: Vec<PathBuf> = ["cmd", "exe", "bat", "ps1"]
+            .into_iter()
+            .map(|extension| dir.join(format!("{name}.{extension}")))
+            .collect();
+        // The extensionless file is the shell shim; prefer the Windows shims.
+        candidates.push(dir.join(name));
+        return candidates;
     }
-    candidates
+    vec![dir.join(name)]
 }
 
 /// A `bin` entry in the project's own `package.json`.
@@ -311,14 +330,21 @@ fn run_bin(
     dirs: &[PathBuf],
     cwd: &Path,
 ) -> Result<(), NpmError> {
+    let extension = bin
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
     let mut command = if cfg!(windows)
-        && bin
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+        && (extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat"))
     {
         let mut command = Command::new("cmd");
         command.arg("/C").arg(bin);
+        command
+    } else if cfg!(windows) && extension.eq_ignore_ascii_case("ps1") {
+        let mut command = Command::new("powershell");
+        command
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(bin);
         command
     } else {
         Command::new(bin)
