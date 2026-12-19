@@ -451,9 +451,14 @@ impl Fetcher {
 
     /// `extract(dest)` — empties the destination first, then untars.
     pub async fn extract(&mut self, dest: &Path) -> Result<()> {
+        let prep_started = crate::timing::start();
         empty_dir(dest)?;
         std::fs::create_dir_all(dest)?;
+        crate::timing::add_extract(prep_started);
+        let dl_started = crate::timing::start();
         let tarball = self.tarball().await?;
+        crate::timing::add_download(dl_started);
+        let extract_started = crate::timing::start();
 
         // JS uses `this.package` only: the manifest is not read from the
         // destination here. `FileFetcher.extract` chmods bins afterwards.
@@ -526,6 +531,7 @@ impl Fetcher {
         })
         .await
         .map_err(|e| PacoteError::Package(e.to_string()))??;
+        crate::timing::add_extract(extract_started);
         Ok(())
     }
 

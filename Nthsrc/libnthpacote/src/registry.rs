@@ -141,6 +141,7 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
         timeout: Some(fetcher.opts.timeout),
         ..fetcher.opts.fetch.clone()
     };
+    crate::timing::record_registry_request();
     let res = match reg_fetch(&url, &opts).await {
         Ok(res) => res,
         Err(FetchError::Http(err)) if err.status_code == 404 && !fetcher.opts.full_metadata => {
@@ -492,6 +493,7 @@ pub async fn tarball_data(fetcher: &Fetcher) -> Result<Vec<u8>> {
         timeout: Some(fetcher.opts.timeout),
         ..fetcher.opts.fetch.clone()
     };
+    let _guard = crate::timing::DownloadGuard::enter();
     let res = reg_fetch(&url, &opts).await?;
     if res.status >= 400 {
         return Err(PacoteError::Http {
@@ -499,5 +501,6 @@ pub async fn tarball_data(fetcher: &Fetcher) -> Result<Vec<u8>> {
             message: format!("{} from {url}", res.status),
         });
     }
+    crate::timing::record_tarball_download(res.body.len() as u64);
     Ok(res.body)
 }

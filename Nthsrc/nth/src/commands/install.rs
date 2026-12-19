@@ -11,7 +11,7 @@
 use crate::api::{ChangeAction, InstallReport, InstallRequest, Nth};
 use crate::base_cmd::BaseCommand;
 use crate::npm::{Npm, NpmError};
-use libntharborist::DEFAULT_LOCKFILE_VERSION;
+use libntharborist::{SaveType, DEFAULT_LOCKFILE_VERSION};
 use libnthconfig::Value as ConfigValue;
 use libnthpacote::fetcher::Opts as PacoteOpts;
 use libnthproclog::{log, output};
@@ -98,6 +98,23 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
     let save = !matches!(npm.config.get("save"), ConfigValue::Bool(false));
     let save_exact = bool_opt(&npm.config.get("save-exact"));
     let save_prefix = str_opt(&npm.config.get("save-prefix")).unwrap_or_else(|| "^".to_string());
+    let save_dev = bool_opt(&npm.config.get("save-dev"));
+    let save_optional = bool_opt(&npm.config.get("save-optional"));
+    let save_peer = bool_opt(&npm.config.get("save-peer"));
+    let save_prod = bool_opt(&npm.config.get("save-prod"));
+    let save_type = if save_prod {
+        SaveType::Prod
+    } else if save_peer && save_optional {
+        SaveType::PeerOptional
+    } else if save_peer {
+        SaveType::Peer
+    } else if save_optional {
+        SaveType::Optional
+    } else if save_dev {
+        SaveType::Dev
+    } else {
+        SaveType::Infer
+    };
     let bin_links = !matches!(npm.config.get("bin-links"), ConfigValue::Bool(false));
     let package_lock = !matches!(npm.config.get("package-lock"), ConfigValue::Bool(false));
     let lockfile_version = npm
@@ -134,6 +151,7 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
         save,
         save_exact,
         save_prefix,
+        save_type,
         dry_run,
         package_lock_only,
         ignore_scripts,
@@ -162,6 +180,7 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
             format!("{} package spec(s)", args.len()),
         ]);
     }
+    libnthpacote::timing::print_report(started.elapsed());
     Ok(())
 }
 

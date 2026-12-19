@@ -7,6 +7,7 @@ pub mod file;
 pub mod git;
 pub mod registry;
 pub mod remote;
+pub mod timing;
 
 use fetcher::{Fetcher, Manifest, Opts};
 use serde_json::Value;

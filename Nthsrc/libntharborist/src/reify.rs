@@ -10,7 +10,7 @@
 
 use crate::bin_links::link_bins;
 use crate::build_ideal_tree::{
-    build_ideal_tree_with_options, BuildIdealTreeError, IdealTreeOptions,
+    build_ideal_tree_with_options, BuildIdealTreeError, IdealTreeOptions, SaveType,
 };
 use crate::load_actual::{load_actual, LoadActualError};
 use crate::node::{NodeData, NodeId};
@@ -44,6 +44,8 @@ pub struct ReifyOptions {
     pub remove: Vec<String>,
     /// When set, rewrite the root specs for `add` requests before saving.
     pub save_spec: Option<SaveSpecOptions>,
+    /// Target dependency section for `add` requests.
+    pub save_type: SaveType,
 }
 
 impl Default for ReifyOptions {
@@ -59,6 +61,7 @@ impl Default for ReifyOptions {
             add: Vec::new(),
             remove: Vec::new(),
             save_spec: None,
+            save_type: SaveType::Infer,
         }
     }
 }
@@ -131,9 +134,11 @@ pub async fn reify(
     }
     let root = fs::canonicalize(&root_input).unwrap_or(root_input);
 
+    let resolve_started = libnthpacote::timing::start();
     let ideal_options = IdealTreeOptions {
         add: options.add.clone(),
         rm: options.remove.clone(),
+        save_type: options.save_type,
     };
     let mut ideal = build_ideal_tree_with_options(&root, pacote_options.clone(), &ideal_options)
         .await
@@ -153,6 +158,7 @@ pub async fn reify(
     let actual = load_actual(&root)
         .await
         .map_err(|error: LoadActualError| ReifyError::Load(error.to_string()))?;
+    libnthpacote::timing::add_resolve(resolve_started);
 
     let actual_by_location = actual.by_location();
     let ideal_nodes: Vec<_> = ideal
@@ -282,7 +288,9 @@ pub async fn reify(
         for id in &changed[start..end] {
             let node = ideal.node(*id);
             if node.is_link {
+                let link_started = libnthpacote::timing::start();
                 create_link(node).map_err(|error| io_error(&node.path, error))?;
+                libnthpacote::timing::add_link(link_started);
             } else {
                 let node = node.clone();
                 let options = pacote_options.clone();
@@ -300,6 +308,7 @@ pub async fn reify(
 
     // `rebuild()` links bins before the install scripts run.
     if options.bin_links {
+        let link_started = libnthpacote::timing::start();
         let mut bins: Vec<&NodeData> = ideal_nodes
             .iter()
             .map(|id| ideal.node(*id))
@@ -315,9 +324,11 @@ pub async fn reify(
             )
             .map_err(|error| io_error(&node.path, error))?;
         }
+        libnthpacote::timing::add_link(link_started);
     }
 
     if !options.ignore_scripts && !pacote_options.ignore_scripts {
+        let scripts_started = libnthpacote::timing::start();
         let mut scripts = changed.clone();
         scripts.sort_by_key(|id| std::cmp::Reverse(node_depth(&ideal.node(*id).location)));
         for id in scripts {
@@ -332,6 +343,7 @@ pub async fn reify(
             )
             .await?;
         }
+        libnthpacote::timing::add_scripts(scripts_started);
     }
 
     write_lockfile(&ideal)?;

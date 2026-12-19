@@ -48,6 +48,19 @@ impl fmt::Display for BuildIdealTreeError {
 
 impl std::error::Error for BuildIdealTreeError {}
 
+/// Which `package.json` dependency section an `add` request saves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SaveType {
+    /// Infer from whichever section already lists the package, falling back to `dependencies`.
+    #[default]
+    Infer,
+    Prod,
+    Dev,
+    Optional,
+    Peer,
+    PeerOptional,
+}
+
 /// Options for `buildIdealTree`.
 #[derive(Debug, Clone, Default)]
 pub struct IdealTreeOptions {
@@ -55,6 +68,8 @@ pub struct IdealTreeOptions {
     pub add: Vec<String>,
     /// `options.rm` — package names to remove from the root manifest.
     pub rm: Vec<String>,
+    /// `options.saveType` — target dependency section for `add` requests.
+    pub save_type: SaveType,
 }
 
 /// Build a first-pass ideal tree by filling unresolved dependency edges.
@@ -88,7 +103,7 @@ pub async fn build_ideal_tree_with_options(
 
     // `#add()`: resolve each user spec, then record it in the root manifest.
     for raw in &options.add {
-        add_request(&mut tree, raw, &pacote_options).await?;
+        add_request(&mut tree, raw, &pacote_options, options.save_type).await?;
     }
 
     // `#rm()`: drop each name from every dependency type.
@@ -260,6 +275,7 @@ async fn add_request(
     tree: &mut Tree,
     raw: &str,
     pacote_options: &PacoteOpts,
+    save_type: SaveType,
 ) -> Result<(), BuildIdealTreeError> {
     let root = tree.root;
     let root_path = tree.node(root).path.clone();
@@ -313,7 +329,7 @@ async fn add_request(
                 .unwrap_or_else(|| "latest".to_string()),
         },
     };
-    add_dep_to_pkg(&mut tree.node_mut(root).package, &name, &dep_spec);
+    add_dep_to_pkg(&mut tree.node_mut(root).package, &name, &dep_spec, save_type);
     tree.rebuild_edges_for(root);
     tree.resolve_all_edges();
 
@@ -360,26 +376,37 @@ fn rm_request(tree: &mut Tree, raw: &str) {
     tree.resolve_all_edges();
 }
 
-/// `add-rm-pkg-deps.add()` — infer the save type and record the dependency.
-fn add_dep_to_pkg(pkg: &mut Map<String, Value>, name: &str, spec: &str) {
+/// `add-rm-pkg-deps.add()` — infer or apply the save type and record the dependency.
+fn add_dep_to_pkg(pkg: &mut Map<String, Value>, name: &str, spec: &str, save_type: SaveType) {
     let has = |pkg: &Map<String, Value>, key: &str| {
         pkg.get(key)
             .and_then(Value::as_object)
             .is_some_and(|deps| deps.contains_key(name))
     };
-    let save_type = if has(pkg, "devDependencies") {
-        "devDependencies"
-    } else if has(pkg, "optionalDependencies") {
-        "optionalDependencies"
-    } else if has(pkg, "peerDependencies") {
-        "peerDependencies"
-    } else {
-        "dependencies"
+    let section = match save_type {
+        SaveType::Infer => {
+            if has(pkg, "devDependencies") {
+                "devDependencies"
+            } else if has(pkg, "optionalDependencies") {
+                "optionalDependencies"
+            } else if has(pkg, "peerDependencies") {
+                "peerDependencies"
+            } else {
+                "dependencies"
+            }
+        }
+        SaveType::Prod => "dependencies",
+        SaveType::Dev => "devDependencies",
+        SaveType::Optional => "optionalDependencies",
+        SaveType::Peer | SaveType::PeerOptional => "peerDependencies",
     };
-    match save_type {
+    match section {
         "dependencies" => {
             remove_sub_key(pkg, "devDependencies", name);
             remove_sub_key(pkg, "peerDependencies", name);
+            if save_type == SaveType::Prod {
+                remove_sub_key(pkg, "optionalDependencies", name);
+            }
         }
         "devDependencies" => remove_sub_key(pkg, "dependencies", name),
         "optionalDependencies" => remove_sub_key(pkg, "peerDependencies", name),
@@ -389,10 +416,46 @@ fn add_dep_to_pkg(pkg: &mut Map<String, Value>, name: &str, spec: &str) {
         }
     }
     let entry = pkg
-        .entry(save_type.to_string())
+        .entry(section.to_string())
         .or_insert_with(|| Value::Object(Map::new()));
     if let Some(deps) = entry.as_object_mut() {
         deps.insert(name.to_string(), Value::String(spec.to_string()));
+    }
+    if matches!(save_type, SaveType::Peer | SaveType::PeerOptional) {
+        if save_type == SaveType::Peer {
+            if let Some(meta_entry) = pkg
+                .get_mut("peerDependenciesMeta")
+                .and_then(Value::as_object_mut)
+                .and_then(|meta| meta.get_mut(name))
+                .and_then(Value::as_object_mut)
+            {
+                if meta_entry.get("optional").and_then(Value::as_bool) == Some(true) {
+                    meta_entry.insert("optional".to_string(), Value::Bool(false));
+                }
+            }
+        } else {
+            let meta = pkg
+                .entry("peerDependenciesMeta".to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Some(meta_obj) = meta.as_object_mut() {
+                let entry = meta_obj
+                    .entry(name.to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(entry_obj) = entry.as_object_mut() {
+                    entry_obj.insert("optional".to_string(), Value::Bool(true));
+                }
+            }
+        }
+        // Peer deps often coexist as devDeps; npm updates the devDep spec
+        // only when it already exists, never creating a new devDep entry.
+        if let Some(dev) = pkg
+            .get_mut("devDependencies")
+            .and_then(Value::as_object_mut)
+        {
+            if dev.contains_key(name) {
+                dev.insert(name.to_string(), Value::String(spec.to_string()));
+            }
+        }
     }
 }
 

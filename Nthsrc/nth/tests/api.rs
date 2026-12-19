@@ -5,6 +5,7 @@
 //! npm CLI when it is available and compares the lockfile it writes.
 
 use nth::api::{ChangeAction, InstallRequest, Nth, UninstallRequest};
+use nth::SaveType;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -364,4 +365,108 @@ fn parity_lockfile_matches_npm() {
         .as_str()
         .unwrap()
         .starts_with("sha512-"));
+}
+
+#[test]
+fn install_request_save_type_dev_writes_dev_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = write_project(dir.path(), "app");
+    let pkg = write_package(dir.path());
+
+    Nth::new(&project)
+        .install_blocking(&InstallRequest {
+            save_type: SaveType::Dev,
+            ..request(&[spec(&pkg)])
+        })
+        .unwrap();
+
+    let manifest = read_json(&project.join("package.json"));
+    assert!(
+        manifest["devDependencies"].get("local-pkg").is_some(),
+        "{manifest}"
+    );
+    assert!(manifest.get("dependencies").is_none(), "{manifest}");
+}
+
+#[test]
+fn parity_save_dev_matches_npm() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("parity-dev-pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"parity-dev-pkg","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    std::fs::write(pkg.join("index.js"), "module.exports = 1\n").unwrap();
+
+    let tarball = dir.path().join("parity-dev-pkg-1.2.3.tgz");
+    let create = libnthtar::CreateOptions::portable(&pkg);
+    let data = libnthtar::create(
+        &create,
+        &["package.json".to_string(), "index.js".to_string()],
+    )
+    .unwrap();
+    std::fs::write(&tarball, data).unwrap();
+
+    let ours_project = write_project(dir.path(), "ours");
+    Nth::new(&ours_project)
+        .install_blocking(&InstallRequest {
+            save_type: SaveType::Dev,
+            package_lock_only: true,
+            ..request(&[spec(&tarball)])
+        })
+        .unwrap();
+    let ours_manifest = read_json(&ours_project.join("package.json"));
+    let ours_lock = read_json(&ours_project.join("package-lock.json"));
+
+    let npm_project = write_project(dir.path(), "theirs");
+    let mut last_error = String::new();
+    let mut ran = false;
+    for mut command in npm_commands() {
+        let output = command
+            .args([
+                "install",
+                "--save-dev",
+                "--package-lock-only",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--loglevel=error",
+                &spec(&tarball),
+            ])
+            .current_dir(&npm_project)
+            .output();
+        match output {
+            Ok(output) if output.status.success() => {
+                ran = true;
+                break;
+            }
+            Ok(output) => {
+                last_error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    if !ran {
+        eprintln!("skipping npm parity: no usable npm CLI: {last_error}");
+        return;
+    }
+    let theirs_manifest = read_json(&npm_project.join("package.json"));
+    let theirs_lock = read_json(&npm_project.join("package-lock.json"));
+
+    assert_eq!(
+        ours_manifest["devDependencies"]["parity-dev-pkg"],
+        theirs_manifest["devDependencies"]["parity-dev-pkg"]
+    );
+    assert!(ours_manifest.get("dependencies").is_none());
+    assert!(theirs_manifest.get("dependencies").is_none());
+    assert_eq!(
+        ours_lock["packages"][""]["devDependencies"]["parity-dev-pkg"],
+        theirs_lock["packages"][""]["devDependencies"]["parity-dev-pkg"]
+    );
+    assert_eq!(
+        ours_lock["packages"]["node_modules/parity-dev-pkg"]["dev"],
+        theirs_lock["packages"]["node_modules/parity-dev-pkg"]["dev"]
+    );
 }
