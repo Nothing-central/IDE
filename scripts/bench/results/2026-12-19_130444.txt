@@ -1,0 +1,198 @@
+=== nth benchmark ===
+Date:      2026-12-19T13:04:44+09:00
+Packages:  next react react-dom
+Runs:      3 (+ 1 discarded warmup round(s))
+Timeout:   900s per command
+Scripts:   default (no --ignore-scripts passed for any tool)
+  Note on script defaults: npm/nth run lifecycle scripts by default;
+  bun only runs trustedDependencies scripts by default; pnpm v10+ restricts build scripts.
+Tools:
+  nth:  /home/Moonbug/dev/NothingSuite/IDE/Nthsrc/target/release/nth (12.2.3)
+  npm:  /run/user/1000/fnm_multishells/525912_1797650894027/bin/npm (10.9.8)
+  pnpm: SKIPPED (not installed)
+  bun:  /home/Moonbug/.bun/bin/bun (1.4.3)
+Skipped tools: pnpm
+Results file:  /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/2026-12-19_130444.txt
+
+=== Cache isolation sanity check (fake HOME) ===
+nth config get cache: /tmp/tmp.59O54PaO90/home/.npm
+npm config get cache: /tmp/tmp.59O54PaO90/home/.npm
+NOTE: both report $HOME/.npm; nth writes cacache directly under $HOME/.npm/{content-v2,index-v5} while npm writes under $HOME/.npm/_cacache, and each tool uses a separate fake $HOME per run.
+
+=== Warm-up round (discarded) ===
+  warmup #1 nth COLD: 66.610125s exit=0 nm_entries=21 lockfile=yes(package-lock.json)
+  warmup #1 npm COLD: 52.376662s exit=0 nm_entries=22 lockfile=yes(package-lock.json)
+  warmup #1 bun COLD: 33.379347s exit=0 nm_entries=19 lockfile=yes(bun.lock)
+
+=== Measured runs (interleaved) ===
+  run #1 nth COLD: 59.372874s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 npm COLD: 52.196927s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #1 bun COLD: 32.529387s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #1 nth WARM: 4.788845s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 npm WARM: 35.280899s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #1 bun WARM: 0.289536s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #1 nth LOCKED: 4.651299s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 npm LOCKED: 32.344080s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #1 bun LOCKED: 0.266722s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth COLD: 56.138984s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 npm COLD: 54.518354s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #2 bun COLD: 33.141678s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth WARM: 4.647979s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 npm WARM: 32.615851s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #2 bun WARM: 0.269649s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth LOCKED: 4.880468s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 npm LOCKED: 31.914061s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #2 bun LOCKED: 0.220329s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth COLD: 61.769432s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 npm COLD: 52.624518s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #3 bun COLD: 39.558491s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth WARM: 4.583241s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 npm WARM: 32.771463s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #3 bun WARM: 0.392860s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth LOCKED: 4.823087s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 npm LOCKED: 35.491641s exit=0 nm_entries=22 lockfile=yes(package-lock.json) status=OK
+  run #3 bun LOCKED: 0.227466s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+
+=== Where each tool populated fake $HOME (run #1 COLD) ===
+nth:
+  $HOME/.cache
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+  $HOME/.npm
+  $HOME/.npm/CACHEDIR.TAG
+  $HOME/.npm/content-v2
+  $HOME/.npm/content-v2/sha512
+  $HOME/.npm/index-v5
+  $HOME/.npm/index-v5/00
+  $HOME/.npm/index-v5/01
+  $HOME/.npm/index-v5/02
+  $HOME/.npm/index-v5/05
+  $HOME/.npm/index-v5/07
+  $HOME/.npm/index-v5/08
+  $HOME/.npm/index-v5/09
+  $HOME/.npm/index-v5/0a
+  $HOME/.npm/index-v5/0b
+  $HOME/.npm/index-v5/11
+  $HOME/.npm/index-v5/12
+  $HOME/.npm/index-v5/14
+  $HOME/.npm/index-v5/16
+  $HOME/.npm/index-v5/17
+  $HOME/.npm/index-v5/18
+npm:
+  $HOME/.cache
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+  $HOME/.npm
+  $HOME/.npm/_cacache
+  $HOME/.npm/_cacache/content-v2
+  $HOME/.npm/_cacache/index-v5
+  $HOME/.npm/_cacache/tmp
+  $HOME/.npm/_logs
+  $HOME/.npm/_logs/2026-12-19T04_08_20_365Z-debug-0.log
+  $HOME/.npm/_update-notifier-last-checked
+bun:
+  $HOME/.cache
+  $HOME/.cache/.bun
+  $HOME/.cache/.bun/install
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+
+=== nth NTH_TIMING=1 breakdown (run #1) ===
+--- nth COLD (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata          28.483s
+download (sum)            90.953s
+extract (sum)              8.057s
+link                       0.002s
+scripts                    0.000s
+SUM of phases            127.496s
+total wall clock          59.050s
+----------------------------
+registry requests          67
+tarballs downloaded        26
+total bytes downloaded     100072975 (95.44 MiB)
+peak in-flight downloads   15
+--- nth WARM (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.131s
+download (sum)             1.525s
+extract (sum)             11.678s
+link                       0.001s
+scripts                    0.000s
+SUM of phases             13.334s
+total wall clock           4.657s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+--- nth LOCKED (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.020s
+download (sum)             1.501s
+extract (sum)             19.119s
+link                       0.001s
+scripts                    0.000s
+SUM of phases             20.641s
+total wall clock           4.510s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+
+=== Raw per-run results ===
+tool	mode	run	secs	exit_code	nm_entries	lockfile	valid
+nth	COLD	1	59.372874	0	21	yes(package-lock.json)	OK
+npm	COLD	1	52.196927	0	22	yes(package-lock.json)	OK
+bun	COLD	1	32.529387	0	19	yes(bun.lock)	OK
+nth	WARM	1	4.788845	0	21	yes(package-lock.json)	OK
+npm	WARM	1	35.280899	0	22	yes(package-lock.json)	OK
+bun	WARM	1	0.289536	0	19	yes(bun.lock)	OK
+nth	LOCKED	1	4.651299	0	21	yes(package-lock.json)	OK
+npm	LOCKED	1	32.344080	0	22	yes(package-lock.json)	OK
+bun	LOCKED	1	0.266722	0	19	yes(bun.lock)	OK
+nth	COLD	2	56.138984	0	21	yes(package-lock.json)	OK
+npm	COLD	2	54.518354	0	22	yes(package-lock.json)	OK
+bun	COLD	2	33.141678	0	19	yes(bun.lock)	OK
+nth	WARM	2	4.647979	0	21	yes(package-lock.json)	OK
+npm	WARM	2	32.615851	0	22	yes(package-lock.json)	OK
+bun	WARM	2	0.269649	0	19	yes(bun.lock)	OK
+nth	LOCKED	2	4.880468	0	21	yes(package-lock.json)	OK
+npm	LOCKED	2	31.914061	0	22	yes(package-lock.json)	OK
+bun	LOCKED	2	0.220329	0	19	yes(bun.lock)	OK
+nth	COLD	3	61.769432	0	21	yes(package-lock.json)	OK
+npm	COLD	3	52.624518	0	22	yes(package-lock.json)	OK
+bun	COLD	3	39.558491	0	19	yes(bun.lock)	OK
+nth	WARM	3	4.583241	0	21	yes(package-lock.json)	OK
+npm	WARM	3	32.771463	0	22	yes(package-lock.json)	OK
+bun	WARM	3	0.392860	0	19	yes(bun.lock)	OK
+nth	LOCKED	3	4.823087	0	21	yes(package-lock.json)	OK
+npm	LOCKED	3	35.491641	0	22	yes(package-lock.json)	OK
+bun	LOCKED	3	0.227466	0	19	yes(bun.lock)	OK
+
+=== Summary table (median / min / max in seconds) ===
+tool     mode      median(s)     min(s)     max(s)   valid   nm_entries
+----------------------------------------------------------------------
+nth      COLD      59.372874  56.138984  61.769432     3/3           21
+npm      COLD      52.624518  52.196927  54.518354     3/3           22
+bun      COLD      33.141678  32.529387  39.558491     3/3           19
+nth      WARM       4.647979   4.583241   4.788845     3/3           21
+npm      WARM      32.771463  32.615851  35.280899     3/3           22
+bun      WARM       0.289536   0.269649   0.392860     3/3           19
+nth      LOCKED     4.823087   4.651299   4.880468     3/3           21
+npm      LOCKED    32.344080  31.914061  35.491641     3/3           22
+bun      LOCKED     0.227466   0.220329   0.266722     3/3           19
+
+INVALID runs: none
+
+Done. Saved to /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/2026-12-19_130444.txt

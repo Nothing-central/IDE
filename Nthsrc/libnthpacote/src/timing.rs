@@ -165,3 +165,4 @@ pub fn print_report(total_wall: Duration) {
     );
     eprintln!("{:<26} {}", "peak in-flight downloads", peak);
 }
+
