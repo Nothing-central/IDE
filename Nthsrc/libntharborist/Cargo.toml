@@ -13,7 +13,7 @@ libnthrunscript = { path = "../libnthrunscript" }
 libnthsemver = { path = "../libnthsemver" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "rt", "sync"] }
 futures-util = "0.3"
 
 [dev-dependencies]

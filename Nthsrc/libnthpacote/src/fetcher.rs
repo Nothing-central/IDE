@@ -7,13 +7,21 @@ use libnthinstalledcontents::{installed_package_contents, ContentsOpts};
 use libnthnpkgarg::{Spec, SpecType};
 use libnthpackagejson::{NormalizeOpts, PackageJson};
 use libnthssri::{check_data, parse, CheckOpts, Integrity, ParseOpts};
-use libnthtar::{extract, ExtractOptions};
+use libnthtar::extract;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub type Manifest = Map<String, Value>;
+
+/// Singleflight cell for a packument fetch, keyed by registry + full/corgi.
+pub type PackumentFlight =
+    std::sync::Arc<tokio::sync::OnceCell<std::result::Result<std::sync::Arc<Value>, String>>>;
+pub type PackumentFlights =
+    std::sync::Arc<std::sync::Mutex<HashMap<String, PackumentFlight>>>;
+/// In-memory cache of selected manifests for the duration of one install.
+pub type ManifestMemCache = std::sync::Arc<std::sync::Mutex<HashMap<String, Manifest>>>;
 
 /// The pacote options. A subset of the JS options object: the keys the
 /// non-Arborist fetchers read.
@@ -47,7 +55,16 @@ pub struct Opts {
     /// `opts.replaceRegistryHost`, default `registry.npmjs.org`.
     pub replace_registry_host: String,
     /// A shared `opts.packumentCache` (`Map` in JS).
-    pub packument_cache: Option<std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>>,
+    pub packument_cache:
+        Option<std::sync::Arc<std::sync::Mutex<HashMap<String, std::sync::Arc<Value>>>>>,
+    /// In-flight packument requests, so each packument is fetched once.
+    pub packument_flights: Option<PackumentFlights>,
+    /// Selected manifests already resolved during this install.
+    pub manifest_mem_cache: Option<ManifestMemCache>,
+    /// Background prefetcher for tarballs placed during resolution.
+    pub prefetcher: Option<std::sync::Arc<crate::prefetch::Prefetcher>>,
+    /// Limits concurrent speculative metadata fetches across waves.
+    pub warm_limit: Option<std::sync::Arc<tokio::sync::Semaphore>>,
     pub timeout: Duration,
     pub fetch: libnthfetch::FetchOpts,
     pub ignore_scripts: bool,
@@ -93,6 +110,10 @@ impl Default for Opts {
             verify_attestations: false,
             replace_registry_host: "registry.npmjs.org".to_string(),
             packument_cache: None,
+            packument_flights: None,
+            manifest_mem_cache: None,
+            prefetcher: None,
+            warm_limit: None,
             timeout: Duration::from_secs(300),
             fetch: libnthfetch::FetchOpts::default(),
             ignore_scripts: false,
@@ -137,7 +158,7 @@ pub struct Fetcher {
     pub integrity: Option<Integrity>,
     pub package: Option<Manifest>,
     pub from: String,
-    pub packument_cache: HashMap<String, Value>,
+    pub packument_cache: HashMap<String, std::sync::Arc<Value>>,
 }
 
 fn map_of(value: &Value) -> Option<Manifest> {
@@ -455,77 +476,81 @@ impl Fetcher {
         empty_dir(dest)?;
         std::fs::create_dir_all(dest)?;
         crate::timing::add_extract(prep_started);
+
+        // JS uses `this.package` only: the manifest is not read from the
+        // destination here. `FileFetcher.extract` chmods bins afterwards.
+        let params = crate::store::PlacementParams {
+            fmode: self.opts.fmode,
+            dmode: self.opts.dmode,
+            umask: self.opts.umask,
+            allow_git_ignore: self.opts.allow_git_ignore,
+            exec_paths: self.package.as_ref().map(bin_paths).unwrap_or_default(),
+        };
+        let dest_path = dest.to_path_buf();
+
+        // Fast path: a verified, complete extracted store entry. This avoids
+        // reading and untarring the tarball cache on WARM/LOCKED runs.
+        if let Some(integrity) = self.integrity_string() {
+            let key = crate::store::key(&integrity, &params);
+            let entry = crate::store::entry_path(&self.opts.cache, &key);
+            let mut ready = crate::store::is_valid(&entry, &key);
+            if !ready {
+                if let Some(prefetcher) = &self.opts.prefetcher {
+                    crate::timing::trace(format_args!("extract_wait_start {integrity}"));
+                    let waited = prefetcher.wait(&integrity).await;
+                    crate::timing::trace(format_args!("extract_wait_done {integrity}"));
+                    if waited.is_some() {
+                        ready = crate::store::is_valid(&entry, &key);
+                    }
+                }
+            }
+            if ready {
+                let extract_started = crate::timing::start();
+                let result = tokio::task::spawn_blocking(move || {
+                    crate::store::place_from_store(&entry, &dest_path)
+                })
+                .await
+                .map_err(|e| PacoteError::Package(e.to_string()))?;
+                result?;
+                crate::timing::add_extract(extract_started);
+                return Ok(());
+            }
+        }
+
         let dl_started = crate::timing::start();
         let tarball = self.tarball().await?;
         crate::timing::add_download(dl_started);
         let extract_started = crate::timing::start();
 
-        // JS uses `this.package` only: the manifest is not read from the
-        // destination here. `FileFetcher.extract` chmods bins afterwards.
-        let bins = self.package.as_ref().map(bin_paths).unwrap_or_default();
-        let allow_git_ignore = self.opts.allow_git_ignore;
-        let fmode = self.opts.fmode;
-        let dmode = self.opts.dmode;
-        let umask = self.opts.umask;
         let full_read_json = self.opts.full_read_json;
         let read_unpacked = self.kind == Kind::File && self.package.is_none();
         let dest = dest.to_path_buf();
         let data = tarball.data;
+        let store_key = self
+            .integrity_string()
+            .or_else(|| tarball.integrity.clone())
+            .map(|integrity| crate::store::key(&integrity, &params));
+        let cache = self.opts.cache.clone();
 
         // Untarring is CPU-bound (gzip + file writes). Run it on the blocking
         // pool so concurrent extracts really use more than one core.
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut saw_ignores: HashSet<String> = HashSet::new();
-            let opts = ExtractOptions {
-                strip: 1,
-                file_mode: fmode,
-                dir_mode: dmode,
-                umask,
-                exec_paths: bins,
-                filter: Some(Box::new(move |entry| {
-                    // `/Link$/.test(type)` returns false; anything that is not a
-                    // `File$` returns `undefined`, which tar treats as excluded.
-                    // Directories are recreated from the file paths.
-                    if entry.kind != libnthtar::EntryKind::File {
-                        return false;
+            if let Some(key) = &store_key {
+                // Populate the store atomically after sha512 verification,
+                // then place files into the destination.
+                if let Ok(entry) = crate::store::populate(&data, &cache, key, &params) {
+                    crate::store::place_from_store(&entry, &dest)?;
+                    if read_unpacked {
+                        finish_unpacked(&dest, full_read_json);
                     }
-                    let base = entry
-                        .path
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&entry.path)
-                        .to_string();
-                    if base == ".npmignore" {
-                        saw_ignores.insert(entry.path.clone());
-                    } else if base == ".gitignore" && !allow_git_ignore {
-                        let renamed = entry.path.trim_end_matches(".gitignore").to_string()
-                            + ".npmignore";
-                        if saw_ignores.contains(&renamed) {
-                            return false;
-                        }
-                        entry.path = renamed;
-                    }
-                    true
-                })),
-            };
+                    return Ok(());
+                }
+            }
+            let opts = crate::store::extract_options(&params);
             extract(&data, &dest, opts)?;
 
             if read_unpacked {
-                // `FileFetcher.extract`: read the unpacked manifest and make its
-                // bin scripts executable. Best effort, like JS.
-                let mut pkg = PackageJson::load(&dest, false).ok();
-                let manifest = pkg.as_mut().and_then(|pkg| {
-                    let result = if full_read_json {
-                        pkg.prepare(NormalizeOpts::default())
-                    } else {
-                        pkg.normalize(NormalizeOpts::default())
-                    };
-                    result.ok()?;
-                    pkg.content().cloned()
-                });
-                if let Some(pkg) = manifest {
-                    chmod_bins(&pkg, &dest);
-                }
+                finish_unpacked(&dest, full_read_json);
             }
             Ok(())
         })
@@ -551,6 +576,24 @@ pub(crate) fn package_json(fetcher: &Fetcher, dir: &Path) -> Result<Manifest> {
     pkg.content()
         .cloned()
         .ok_or_else(|| PacoteError::Package("no package.json content".to_string()))
+}
+
+fn finish_unpacked(dest: &Path, full_read_json: bool) {
+    // `FileFetcher.extract`: read the unpacked manifest and make its bin
+    // scripts executable. Best effort, like JS.
+    let mut pkg = PackageJson::load(dest, false).ok();
+    let manifest = pkg.as_mut().and_then(|pkg| {
+        let result = if full_read_json {
+            pkg.prepare(NormalizeOpts::default())
+        } else {
+            pkg.normalize(NormalizeOpts::default())
+        };
+        result.ok()?;
+        pkg.content().cloned()
+    });
+    if let Some(pkg) = manifest {
+        chmod_bins(&pkg, dest);
+    }
 }
 
 fn empty_dir(dest: &Path) -> Result<()> {

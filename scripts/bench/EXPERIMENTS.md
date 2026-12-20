@@ -66,6 +66,19 @@ nth measured 0.496412s, 0.576977s, and 0.629361s (median 0.576977s); bun
 measured 0.295082s and 0.201947s in the two completed runs (no median claimed
 for a partial third run). nth did not beat bun in WARM or LOCKED. Reverted.
 
+## Phase 2 experiment 1 (restored): extracted package store + copy/reflink placement
+
+Status: in progress.
+
+Hypothesis: WARM and LOCKED re-untar all 26 packages (extract sum 11.7s
+WARM, 19.1s LOCKED) on every run. An extracted package store under the
+isolated HOME, populated atomically after sha512 verification and keyed by
+tarball integrity plus extraction options, lets WARM/LOCKED place files
+without downloading or untarring. Because ext4 has no reflink, placement
+uses FICLONE when the filesystem supports it and a copy otherwise, so
+editing node_modules can never change the store (invariant 4). Expected to
+save about 3.5-4.0s in WARM and LOCKED.
+
 ## Cold metadata check
 
 Status: complete. nth sends `Accept:

@@ -18,6 +18,6 @@ url = "2"
 percent-encoding = "2"
 # Basic auth: JS does Buffer.from(pw, 'base64') / .toString('base64').
 base64 = "0.22"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tokio = { version = "1", features = ["time"] }
 libnthproclog = { path = "../libnthproclog" }

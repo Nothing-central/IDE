@@ -61,9 +61,8 @@ impl std::error::Error for LoadVirtualError {
 pub async fn load_virtual(path: impl AsRef<Path>) -> Result<Tree, LoadVirtualError> {
     let root_path = path.as_ref().to_path_buf();
     let lock_path = root_path.join("package-lock.json");
-    let data = match fs::read(&lock_path) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .map_err(|error| LoadVirtualError::InvalidLockfile(error.to_string()))?,
+    let bytes = match fs::read(&lock_path) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(LoadVirtualError::NoLockfile)
         }
@@ -74,6 +73,34 @@ pub async fn load_virtual(path: impl AsRef<Path>) -> Result<Tree, LoadVirtualErr
             })
         }
     };
+    load_virtual_inner(&root_path, &bytes, false).await
+}
+
+/// Load a dependency tree from lockfile JSON bytes (for the ideal tree cache).
+pub async fn load_virtual_from_bytes(
+    root_path: impl AsRef<Path>,
+    bytes: &[u8],
+) -> Result<Tree, LoadVirtualError> {
+    load_virtual_inner(root_path.as_ref(), bytes, false).await
+}
+
+/// Load a cached ideal lockfile preserving its package key order, so a WARM
+/// install rewrites the same lockfile bytes a fresh resolution produced.
+pub async fn load_virtual_from_bytes_ordered(
+    root_path: impl AsRef<Path>,
+    bytes: &[u8],
+) -> Result<Tree, LoadVirtualError> {
+    load_virtual_inner(root_path.as_ref(), bytes, true).await
+}
+
+async fn load_virtual_inner(
+    root_path: &Path,
+    bytes: &[u8],
+    preserve_order: bool,
+) -> Result<Tree, LoadVirtualError> {
+    let root_path = root_path.to_path_buf();
+    let data = serde_json::from_slice::<Value>(bytes)
+        .map_err(|error| LoadVirtualError::InvalidLockfile(error.to_string()))?;
     let lock = data.as_object().ok_or_else(|| {
         LoadVirtualError::InvalidLockfile("top-level value must be an object".into())
     })?;
@@ -103,29 +130,75 @@ pub async fn load_virtual(path: impl AsRef<Path>) -> Result<Tree, LoadVirtualErr
     } else {
         BTreeMap::new()
     };
+    let ordered_keys: Vec<String> = if preserve_order {
+        package_map
+            .map(|packages| packages.keys().cloned().collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut packages_by_key: std::collections::HashMap<String, Map<String, Value>> =
+        std::mem::take(&mut packages).into_iter().collect();
 
     if package_map.is_none() {
         let legacy = lock.get("dependencies").and_then(Value::as_object);
         if let Some(legacy) = legacy {
             flatten_legacy(legacy, "", &mut packages);
-        } else if packages.is_empty() {
+            packages_by_key = packages.into_iter().collect();
+        } else if packages_by_key.is_empty() {
             return Err(LoadVirtualError::InvalidLockfile(
                 "lockfile has neither packages nor dependencies".into(),
             ));
         }
     }
-    packages.remove("");
+    packages_by_key.remove("");
 
     let mut node_ids = BTreeMap::from([(String::new(), tree.root)]);
-    let mut locations: Vec<_> = packages.keys().cloned().collect();
-    locations.sort_by_key(|location| (location.matches('/').count(), location.clone()));
+    let mut locations: Vec<_> = if preserve_order {
+        let mut ordered: Vec<String> = ordered_keys
+            .into_iter()
+            .filter(|key| key != "" && packages_by_key.contains_key(key))
+            .collect();
+        // Parents must exist before children; the fresh-resolution order
+        // already satisfies this, but keep a stable fallback if a lockfile is
+        // hand-edited.
+        let mut seen = std::collections::HashSet::new();
+        let mut result = Vec::with_capacity(ordered.len());
+        let mut push_location = |location: &str,
+                                  result: &mut Vec<String>,
+                                  seen: &mut std::collections::HashSet<String>| {
+            if !seen.insert(location.to_string()) {
+                return;
+            }
+            if let Some(parent) = logical_parent(location) {
+                if !parent.is_empty() && packages_by_key.contains_key(parent) && !seen.contains(parent) {
+                    return;
+                }
+            }
+            result.push(location.to_string());
+        };
+        for location in &ordered {
+            push_location(location, &mut result, &mut seen);
+        }
+        for location in packages_by_key.keys() {
+            if !seen.contains(location) {
+                result.push(location.clone());
+            }
+        }
+        ordered.clear();
+        result
+    } else {
+        let mut all: Vec<_> = packages_by_key.keys().cloned().collect();
+        all.sort_by_key(|location| (location.matches('/').count(), location.clone()));
+        all
+    };
 
     // Create non-link nodes first so all link targets can be resolved.
     for location in locations
         .iter()
-        .filter(|location| !is_link(&packages[*location]))
+        .filter(|location| !is_link(&packages_by_key[*location]))
     {
-        let meta = &packages[location];
+        let meta = &packages_by_key[location];
         let name = meta
             .get("name")
             .and_then(Value::as_str)
@@ -162,9 +235,9 @@ pub async fn load_virtual(path: impl AsRef<Path>) -> Result<Tree, LoadVirtualErr
     // Link entries point to another package location using a root-relative path.
     for location in locations
         .iter()
-        .filter(|location| is_link(&packages[*location]))
+        .filter(|location| is_link(&packages_by_key[*location]))
     {
-        let meta = &packages[location];
+        let meta = &packages_by_key[location];
         let resolved = meta.get("resolved").and_then(Value::as_str).unwrap_or("");
         let target_location = resolve_lock_target(&root_real, resolved);
         let Some(target_id) = node_ids.get(&target_location).copied() else {

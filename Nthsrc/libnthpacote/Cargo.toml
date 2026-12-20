@@ -8,6 +8,7 @@ libnthcacache = { path = "../libnthcacache" }
 libnthfetch = { path = "../libnthfetch" }
 libnthgit = { path = "../libnthgit" }
 libnthhostedgit = { path = "../libnthhostedgit" }
+libnthinstallchecks = { path = "../libnthinstallchecks" }
 libnthinstalledcontents = { path = "../libnthinstalledcontents" }
 libnthnpkgarg = { path = "../libnthnpkgarg" }
 libnthpackagejson = { path = "../libnthpackagejson" }
@@ -16,9 +17,10 @@ libnthpickmanifest = { path = "../libnthpickmanifest" }
 libnthrunscript = { path = "../libnthrunscript" }
 libnthssri = { path = "../libnthssri" }
 libnthtar = { path = "../libnthtar" }
+libc = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
-tokio = { version = "1", features = ["process", "rt"] }
+tokio = { version = "1", features = ["process", "rt", "sync"] }
 url = "2"
 
 [dev-dependencies]

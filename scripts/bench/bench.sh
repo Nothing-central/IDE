@@ -7,6 +7,7 @@ RESULTS_DIR="$SCRIPT_DIR/results"
 mkdir -p "$RESULTS_DIR"
 
 PACKAGES="${BENCH_PACKAGES:-next react react-dom}"
+PROJECT_JSON="${BENCH_PROJECT_JSON:-}"
 RUNS="${BENCH_RUNS:-3}"
 WARMUP="${BENCH_WARMUP:-1}"
 TIMEOUT_SECS="${BENCH_TIMEOUT:-900}"
@@ -134,7 +135,7 @@ run_isolated() {
   local -a pkg_arr=()
   read -r -a pkg_arr <<< "$PACKAGES"
 
-  if [[ "$mode" == "LOCKED" ]]; then
+  if [[ "$mode" == "LOCKED" || -n "$PROJECT_JSON" ]]; then
     case "$tool" in
       nth)  args=(install) ;;
       npm)  args=(install --no-audit --no-fund) ;;
@@ -174,7 +175,11 @@ run_isolated() {
 }
 
 write_pkg_json() {
-  printf '{"name":"b","version":"1.0.0"}\n' > "$1/package.json"
+  if [[ -n "$PROJECT_JSON" ]]; then
+    cp "$PROJECT_JSON" "$1/package.json"
+  else
+    printf '{"name":"b","version":"1.0.0"}\n' > "$1/package.json"
+  fi
 }
 
 remove_lockfiles() {
@@ -187,7 +192,11 @@ exec > >(tee "$OUT_FILE") 2>&1
 
 echo "=== nth benchmark ==="
 echo "Date:      $(date -Iseconds)"
-echo "Packages:  $PACKAGES"
+if [[ -n "$PROJECT_JSON" ]]; then
+  echo "Project:   $PROJECT_JSON (pinned package.json)"
+else
+  echo "Packages:  $PACKAGES"
+fi
 echo "Runs:      $RUNS (+ $WARMUP discarded warmup round(s))"
 echo "Timeout:   ${TIMEOUT_SECS}s per command"
 echo "Scripts:   default (no --ignore-scripts passed for any tool)"

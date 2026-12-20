@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
+static TRACE: OnceLock<bool> = OnceLock::new();
+static TRACE_START: OnceLock<Instant> = OnceLock::new();
 
 static RESOLVE_NS: AtomicU64 = AtomicU64::new(0);
 static DOWNLOAD_NS: AtomicU64 = AtomicU64::new(0);
@@ -22,6 +24,16 @@ static PEAK_IN_FLIGHT_DOWNLOADS: AtomicUsize = AtomicUsize::new(0);
 #[inline]
 pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("NTH_TIMING").as_deref() == Ok("1"))
+}
+
+/// Emit a trace line to stderr when `NTH_TRACE=1` is set.
+#[inline]
+pub fn trace(args: std::fmt::Arguments<'_>) {
+    let enabled = *TRACE.get_or_init(|| std::env::var("NTH_TRACE").as_deref() == Ok("1"));
+    if enabled {
+        let start = TRACE_START.get_or_init(Instant::now);
+        eprintln!("[{:7.3}] {}", start.elapsed().as_secs_f64(), args);
+    }
 }
 
 /// Start a timer only when `NTH_TIMING=1` is active.

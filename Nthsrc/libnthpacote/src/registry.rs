@@ -19,6 +19,7 @@ use crate::{PacoteError, Result};
 use libnthcacache::get::GetOpts;
 use libnthcacache::put::PutOpts;
 use libnthfetch::{reg_fetch, FetchError, FetchOpts};
+use libnthssri::{check_data, CheckOpts};
 use libnthpackagejson::{NormalizeOpts, PackageJson, NORMALIZE_STEPS};
 use libnthpickmanifest::{pick_manifest, PickOpts};
 use serde_json::Value;
@@ -95,6 +96,10 @@ fn headers(fetcher: &Fetcher) -> Vec<(String, String)> {
 }
 
 pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
+    Ok((*packument_arc(fetcher).await?).clone())
+}
+
+async fn packument_arc(fetcher: &mut Fetcher) -> Result<std::sync::Arc<Value>> {
     let key = cache_key(fetcher);
     if let Some(doc) = fetcher.packument_cache.get(&key) {
         return Ok(doc.clone());
@@ -108,6 +113,35 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
         }
     }
 
+    // Singleflight: concurrent edges that need the same packument wait for
+    // one request instead of each fetching the same document.
+    if let Some(flights) = fetcher.opts.packument_flights.clone() {
+        let cell = {
+            let mut map = flights
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            map.entry(key.clone())
+                .or_insert_with(|| std::sync::Arc::new(tokio::sync::OnceCell::new()))
+                .clone()
+        };
+        let result = cell
+            .get_or_init(|| async {
+                load_packument(fetcher, &key)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .clone();
+        return match result {
+            Ok(doc) => Ok(doc),
+            Err(message) => Err(PacoteError::Package(message)),
+        };
+    }
+    load_packument(fetcher, &key).await
+}
+
+async fn load_packument(fetcher: &mut Fetcher, key: &str) -> Result<std::sync::Arc<Value>> {
+    let key = key.to_string();
     // Persistent packument cache in the npm cache directory, so a second
     // install does not download the same packument again.
     let disk_key = format!("pacote:packument:{key}");
@@ -118,6 +152,7 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
             &GetOpts::default(),
         ) {
             if let Ok(doc) = serde_json::from_slice::<Value>(&entry.data) {
+                let doc = std::sync::Arc::new(doc);
                 fetcher.packument_cache.insert(key.clone(), doc.clone());
                 if let Some(shared) = &fetcher.opts.packument_cache {
                     if let Ok(mut cache) = shared.lock() {
@@ -142,37 +177,59 @@ pub async fn packument(fetcher: &mut Fetcher) -> Result<Value> {
         ..fetcher.opts.fetch.clone()
     };
     crate::timing::record_registry_request();
+    let meta_started = std::time::Instant::now();
+    crate::timing::trace(format_args!("meta_start {url}"));
     let res = match reg_fetch(&url, &opts).await {
         Ok(res) => res,
         Err(FetchError::Http(err)) if err.status_code == 404 && !fetcher.opts.full_metadata => {
             // possible that corgis are not supported by this registry
             fetcher.opts.full_metadata = true;
-            return Box::pin(packument(fetcher)).await;
+            return Box::pin(packument_arc(fetcher)).await;
         }
         Err(err) => return Err(err.into()),
     };
+    crate::timing::trace(format_args!(
+        "meta_done {url} bytes={} ms={}",
+        res.body.len(),
+        meta_started.elapsed().as_millis()
+    ));
 
-    let mut doc: Value =
-        serde_json::from_slice(&res.body).map_err(|e| PacoteError::Json(e.to_string()))?;
-    if let Some(length) = res.header("content-length") {
-        if let (Some(map), Ok(length)) = (doc.as_object_mut(), length.parse::<u64>()) {
-            map.insert("_contentLength".to_string(), Value::from(length));
+    let content_length = res
+        .header("content-length")
+        .and_then(|value| value.parse::<u64>().ok());
+    let body = res.body;
+    let cache = fetcher.opts.cache.clone();
+    let offline = fetcher.opts.offline;
+    let disk_key_bg = disk_key.clone();
+    // Parsing and serializing a large packument is CPU-bound; keep it off
+    // the async workers so other responses keep flowing.
+    let doc = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut doc: Value =
+            serde_json::from_slice(&body).map_err(|e| PacoteError::Json(e.to_string()))?;
+        if let Some(length) = content_length {
+            if let Some(map) = doc.as_object_mut() {
+                map.insert("_contentLength".to_string(), Value::from(length));
+            }
         }
-    }
+        if !offline {
+            if let Ok(bytes) = serde_json::to_vec(&doc) {
+                let _ = libnthcacache::put::put(
+                    &cache,
+                    &disk_key_bg,
+                    &bytes,
+                    &PutOpts::default(),
+                );
+            }
+        }
+        Ok(doc)
+    })
+    .await
+    .map_err(|e| PacoteError::Package(e.to_string()))??;
+    let doc = std::sync::Arc::new(doc);
     fetcher.packument_cache.insert(key.clone(), doc.clone());
     if let Some(shared) = &fetcher.opts.packument_cache {
         if let Ok(mut cache) = shared.lock() {
-            cache.insert(key, doc.clone());
-        }
-    }
-    if !fetcher.opts.offline {
-        if let Ok(bytes) = serde_json::to_vec(&doc) {
-            let _ = libnthcacache::put::put(
-                &fetcher.opts.cache,
-                &disk_key,
-                &bytes,
-                &PutOpts::default(),
-            );
+            cache.insert(key.clone(), doc.clone());
         }
     }
     Ok(doc)
@@ -274,6 +331,17 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
     // A warm install then avoids parsing every huge packument again.
     let manifest_key = manifest_cache_key(fetcher);
     if let Some(key) = &manifest_key {
+        if let Some(mem) = &fetcher.opts.manifest_mem_cache {
+            if let Ok(cache) = mem.lock() {
+                if let Some(mani) = cache.get(key) {
+                    if let Some(resolved) = mani.get("_resolved").and_then(Value::as_str) {
+                        fetcher.resolved = Some(resolved.to_string());
+                    }
+                    fetcher.package = Some(mani.clone());
+                    return Ok(mani.clone());
+                }
+            }
+        }
         if !fetcher.opts.prefer_online {
             if let Ok(entry) =
                 libnthcacache::get::get(&fetcher.opts.cache, key, &GetOpts::default())
@@ -283,13 +351,18 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
                         fetcher.resolved = Some(resolved.to_string());
                     }
                     fetcher.package = Some(mani.clone());
+                    if let Some(mem) = &fetcher.opts.manifest_mem_cache {
+                        if let Ok(mut cache) = mem.lock() {
+                            cache.insert(key.clone(), mani.clone());
+                        }
+                    }
                     return Ok(mani);
                 }
             }
         }
     }
 
-    let packument = packument(fetcher).await?;
+    let packument = packument_arc(fetcher).await?;
     let Some(packument_map) = packument.as_object() else {
         return Err(PacoteError::Package(
             "packument is not an object".to_string(),
@@ -436,6 +509,11 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
     let _ = MISSING_TIME_CUTOFF;
 
     if let Some(key) = &manifest_key {
+        if let Some(mem) = &fetcher.opts.manifest_mem_cache {
+            if let Ok(mut cache) = mem.lock() {
+                cache.insert(key.clone(), mani.clone());
+            }
+        }
         if !fetcher.opts.offline {
             if let Ok(bytes) = serde_json::to_vec(&mani) {
                 let _ = libnthcacache::put::put(
@@ -457,6 +535,110 @@ pub async fn resolve(fetcher: &mut Fetcher) -> Result<String> {
     fetcher.resolved.clone().ok_or_else(|| {
         PacoteError::Package("Invalid package manifest: no `dist.tarball` field".to_string())
     })
+}
+
+/// Download and verify a registry tarball directly, for background prefetch.
+/// This avoids the generic `Fetcher` future, which is not `Send` because of
+/// the git fetcher.
+pub async fn prefetch_download(
+    resolved: &str,
+    integrity: &str,
+    opts: &crate::fetcher::Opts,
+) -> Result<Vec<u8>> {
+    if !opts.prefer_online {
+        if let Ok(data) = libnthcacache::get::by_digest(
+            &opts.cache,
+            integrity,
+            &GetOpts {
+                integrity: None,
+                size: None,
+                memoize: false,
+            },
+        ) {
+            return Ok(data);
+        }
+    }
+    let mut headers = vec![(
+        "user-agent".to_string(),
+        opts.user_agent
+            .clone()
+            .unwrap_or_else(|| "pacote/rust".to_string()),
+    )];
+    headers.extend(opts.headers.iter().cloned());
+    headers.push(("pacote-version".to_string(), "rust".to_string()));
+    headers.push(("pacote-req-type".to_string(), "tarball".to_string()));
+    headers.push((
+        "pacote-pkg-id".to_string(),
+        format!("registry:@{resolved}"),
+    ));
+    headers.push(("pacote-integrity".to_string(), integrity.to_string()));
+    let fetch_opts = FetchOpts {
+        headers,
+        timeout: Some(opts.timeout),
+        ..opts.fetch.clone()
+    };
+    let _guard = crate::timing::DownloadGuard::enter();
+    let dl_started = std::time::Instant::now();
+    let dl_timer = crate::timing::start();
+    crate::timing::trace(format_args!("tar_start {resolved}"));
+    let res = reg_fetch(resolved, &fetch_opts).await?;
+    if res.status >= 400 {
+        return Err(PacoteError::Http {
+            code: format!("E{}", res.status),
+            message: format!("{} from {resolved}", res.status),
+        });
+    }
+    crate::timing::record_tarball_download(res.body.len() as u64);
+    crate::timing::trace(format_args!(
+        "tar_done {resolved} bytes={} ms={}",
+        res.body.len(),
+        dl_started.elapsed().as_millis()
+    ));
+    crate::timing::add_download(dl_timer);
+    let data = res.body;
+    let cache = opts.cache.clone();
+    let offline = opts.offline;
+    let integrity_owned = integrity.to_string();
+    let resolved_owned = resolved.to_string();
+    tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let check = check_data(
+            data.as_slice(),
+            Some(&integrity_owned),
+            &CheckOpts::default(),
+        );
+        match check {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(PacoteError::Integrity {
+                    expected: integrity_owned,
+                    message: "integrity check failed".to_string(),
+                })
+            }
+            Err(err) => {
+                let _ = libnthcacache::rm_content(&cache, &integrity_owned);
+                return Err(PacoteError::Integrity {
+                    expected: integrity_owned,
+                    message: err.message,
+                });
+            }
+        }
+        if !offline {
+            let put_opts = PutOpts {
+                integrity: Some(integrity_owned.clone()),
+                algorithms: vec!["sha512".to_string()],
+                ..Default::default()
+            };
+            let _ = libnthcacache::put::put(
+                &cache,
+                &format!("pacote:tarball:{resolved_owned}"),
+                &data,
+                &put_opts,
+            );
+        }
+        Ok(data)
+    })
+    .await
+    .map_err(|e| PacoteError::Package(e.to_string()))?
 }
 
 pub async fn tarball_data(fetcher: &Fetcher) -> Result<Vec<u8>> {

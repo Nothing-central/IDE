@@ -118,9 +118,14 @@ impl std::error::Error for ReifyError {}
 /// Build and apply an ideal tree to the project's `node_modules` directory.
 pub async fn reify(
     path: impl AsRef<Path>,
-    pacote_options: PacoteOpts,
+    mut pacote_options: PacoteOpts,
     options: ReifyOptions,
 ) -> Result<ReifyResult, ReifyError> {
+    if pacote_options.prefetcher.is_none() {
+        pacote_options.prefetcher = Some(std::sync::Arc::new(
+            libnthpacote::prefetch::Prefetcher::new(32),
+        ));
+    }
     let root_input = path.as_ref().to_path_buf();
     if !options.dry_run && !options.package_lock_only {
         fs::create_dir_all(&root_input).map_err(|error| io_error(&root_input, error))?;
@@ -135,6 +140,7 @@ pub async fn reify(
     let root = fs::canonicalize(&root_input).unwrap_or(root_input);
 
     let resolve_started = libnthpacote::timing::start();
+    libnthpacote::timing::trace(format_args!("reify_resolve_start"));
     let ideal_options = IdealTreeOptions {
         add: options.add.clone(),
         rm: options.remove.clone(),
@@ -159,6 +165,7 @@ pub async fn reify(
         .await
         .map_err(|error: LoadActualError| ReifyError::Load(error.to_string()))?;
     libnthpacote::timing::add_resolve(resolve_started);
+    libnthpacote::timing::trace(format_args!("reify_resolve_done"));
 
     let actual_by_location = actual.by_location();
     let ideal_nodes: Vec<_> = ideal
@@ -273,10 +280,55 @@ pub async fn reify(
     }
 
     changed.sort_by_key(|id| node_depth(&ideal.node(*id).location));
+    // Fast path: every changed package is already in the extracted store, so
+    // place all packages with one shared parallel worker pool.
+    let mut batch_placed = false;
+    if !changed.is_empty() && changed.iter().all(|id| !ideal.node(*id).is_link) {
+        let params = libnthpacote::store::PlacementParams {
+            fmode: pacote_options.fmode,
+            dmode: pacote_options.dmode,
+            umask: pacote_options.umask,
+            allow_git_ignore: pacote_options.allow_git_ignore,
+            exec_paths: Default::default(),
+        };
+        let mut items = Vec::with_capacity(changed.len());
+        let mut all_cached = true;
+        for id in &changed {
+            let node = ideal.node(*id);
+            let Some(integrity) = node.integrity.as_deref() else {
+                all_cached = false;
+                break;
+            };
+            let key = libnthpacote::store::key(integrity, &params);
+            let entry = libnthpacote::store::entry_path(&pacote_options.cache, &key);
+            if !libnthpacote::store::is_valid(&entry, &key) {
+                all_cached = false;
+                break;
+            }
+            items.push((entry, node.path.clone()));
+        }
+        if all_cached && items.len() == changed.len() {
+            libnthpacote::timing::trace(format_args!("batch_place_start n={}", items.len()));
+            let place_started = libnthpacote::timing::start();
+            let error_path = root.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                libnthpacote::store::place_many(&items)
+            })
+            .await
+            .map_err(|error| ReifyError::Io {
+                path: error_path.clone(),
+                message: error.to_string(),
+            })?;
+            result.map_err(|error| io_error(&root, error))?;
+            libnthpacote::timing::add_extract(place_started);
+            libnthpacote::timing::trace(format_args!("batch_place_done"));
+            batch_placed = true;
+        }
+    }
     // Fetch and extract tarballs concurrently, with npm's concurrency limit.
     // Process one tree depth at a time so a parent is extracted before its
     // nested children.
-    let mut start = 0;
+    let mut start = if batch_placed { changed.len() } else { 0 };
     while start < changed.len() {
         let depth = node_depth(&ideal.node(changed[start]).location);
         let mut end = start;
