@@ -437,10 +437,20 @@ fn truthy(value: &Value) -> bool {
 }
 
 fn name_from_folder(path: &Path) -> String {
-    path.file_name()
+    // `@npmcli/name-from-folder`: scoped packages include the parent `@scope`.
+    let Some(base) = path.file_name().and_then(|name| name.to_str()) else {
+        return String::new();
+    };
+    let parent = path
+        .parent()
+        .and_then(|parent| parent.file_name())
         .and_then(|name| name.to_str())
-        .unwrap_or("")
-        .to_string()
+        .unwrap_or("");
+    if parent.starts_with('@') {
+        format!("{parent}/{base}")
+    } else {
+        base.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -499,6 +509,15 @@ mod tests {
         assert!(foo.get("optional").is_none());
         assert!(foo.get("extraneous").is_none());
         assert!(dir.path().join("package.json").exists());
+    }
+
+    #[test]
+    fn scoped_folder_name_includes_scope() {
+        assert_eq!(
+            name_from_folder(Path::new("/p/node_modules/@scope/pkg")),
+            "@scope/pkg"
+        );
+        assert_eq!(name_from_folder(Path::new("/p/node_modules/foo")), "foo");
     }
 
     #[test]
