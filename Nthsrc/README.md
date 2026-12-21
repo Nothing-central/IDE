@@ -66,6 +66,28 @@ Ported commands:
 Every other command name ends with `ENOTPORTED`. The command is known, but its
 module is not written yet.
 
+## Installed store and read-only files
+
+`nth` keeps an extracted package store under the cache directory (by default
+`$HOME/.npm/_nth_store/`). For packages without install scripts, files in
+`node_modules` are read-only hardlinks to store files. An in-place edit of such
+a file fails with `EACCES` (Permission denied on Windows); an atomic editor
+save replaces only the `node_modules` path and leaves the store unchanged.
+
+If a workflow edits dependencies in place (for example `patch-package`), use
+`NTH_STORE_COPY=1` to copy files instead of hardlinking them. Copies are also
+used automatically when the project's `package.json` has a `preinstall`,
+`install` or `postinstall` script, or depends on `patch-package`. Install
+scripts themselves always receive writable copies.
+
+## Node.js version for engine checks
+
+`nth` is a Rust binary and does not start a JavaScript runtime. For
+`engines.node` / `engines.npm` resolution it runs `node --version` once when
+`node` is on `PATH`. If `node` is not on `PATH`, engine filtering is skipped
+and one notice is printed. `NTH_PROCESS_VERSION` (or `NTH_NODE_VERSION`)
+overrides the detected version.
+
 ## What is not available
 
 - `install` and `uninstall` for global installs (`-g`) and workspaces. Both
