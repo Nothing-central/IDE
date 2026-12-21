@@ -22,6 +22,7 @@ libnthnpkgarg = { path = "../libnthnpkgarg" }
 libnthpacote = { path = "../libnthpacote" }
 libnthpack = { path = "../libnthpack" }
 libnthssri = { path = "../libnthssri" }
+libnthinstallchecks = { path = "../libnthinstallchecks" }
 libnthtar = { path = "../libnthtar" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

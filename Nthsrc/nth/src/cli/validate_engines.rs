@@ -16,6 +16,7 @@
 
 use crate::process::Process;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Once;
 
 /// `package.json` `version`.
 pub const NPM_VERSION: &str = "12.2.3";
@@ -64,6 +65,18 @@ impl ValidateEngines {
         }
         None
     }
+}
+
+/// Print one notice per process when `node` is not on PATH. Engine filtering
+/// is skipped in that case instead of using the `v0.0.0` placeholder.
+pub fn warn_missing_node_once() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        libnthproclog::log::warn(vec![
+            "nth".to_string(),
+            "Node.js was not found on PATH; skipping engine checks.".to_string(),
+        ]);
+    });
 }
 
 /// `module.exports = (process, getCli) => { ... return cli(process, {...}) }`

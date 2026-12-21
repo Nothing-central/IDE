@@ -414,7 +414,7 @@ fn list(npm: &mut Npm) -> Result<(), NpmError> {
         ));
         msg.push(format!(
             "; node version = {}",
-            std::env::var("NTH_PROCESS_VERSION").unwrap_or_else(|_| "v0.0.0".into())
+            libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into())
         ));
         msg.push(format!(
             "; npm local prefix = {}",

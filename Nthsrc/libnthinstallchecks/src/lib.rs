@@ -3,9 +3,11 @@
 
 pub mod current_env;
 pub mod dev_engines;
+pub mod node_version;
 
 pub use current_env::{cpu, dev_engines as current_dev_engines, libc, os, DevEnginesEnv};
 pub use dev_engines::{check_dev_engines, DevEnginesError};
+pub use node_version::node_version;
 
 use libnthsemver::{satisfies, Options};
 use serde_json::{Map, Value};

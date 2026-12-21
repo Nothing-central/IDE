@@ -35,7 +35,9 @@ pub async fn cli(process: &Process, engines: &ValidateEngines) -> i32 {
     engines.off();
     exit_handler.register_uncaught_handlers();
 
-    if !satisfies(&engines.node, &engines.engines, true) {
+    if libnthinstallchecks::node_version().is_none() {
+        crate::cli::validate_engines::warn_missing_node_once();
+    } else if !satisfies(&engines.node, &engines.engines, true) {
         log::warn(vec!["cli".to_string(), engines.unsupported_message.clone()]);
     }
 

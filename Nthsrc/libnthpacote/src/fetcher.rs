@@ -39,6 +39,15 @@ pub struct Opts {
     pub full_metadata: bool,
     pub full_read_json: bool,
     pub default_tag: String,
+    /// Node.js version used by `npm-pick-manifest` engine filtering. `None`
+    /// skips engine filtering when no Node.js is available on PATH.
+    pub node_version: Option<String>,
+    /// npm version used by `npm-pick-manifest` engine filtering.
+    pub npm_version: Option<String>,
+    /// `engine-strict`: fail on an engine mismatch instead of warning.
+    pub engine_strict: bool,
+    /// `force`: ignore `engines.node` mismatches in the final tree check.
+    pub force: bool,
     pub user_agent: Option<String>,
     pub headers: Vec<(String, String)>,
     pub fmode: u32,
@@ -109,6 +118,10 @@ impl Default for Opts {
             full_metadata: false,
             full_read_json: false,
             default_tag: "latest".to_string(),
+            node_version: None,
+            npm_version: None,
+            engine_strict: false,
+            force: false,
             user_agent: None,
             headers: Vec::new(),
             fmode: 0o666,

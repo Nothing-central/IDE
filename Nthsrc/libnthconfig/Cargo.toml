@@ -16,6 +16,7 @@ edition = "2021"
 # src/index.rs.
 
 [dependencies]
+libnthinstallchecks = { path = "../libnthinstallchecks" }
 libnthproclog = { path = "../libnthproclog" }
 libnthsemver = { path = "../libnthsemver" }
 libnthabbrev = { path = "../libnthabbrev" }

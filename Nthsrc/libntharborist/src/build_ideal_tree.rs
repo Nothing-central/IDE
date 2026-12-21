@@ -18,7 +18,7 @@ use crate::edge::EdgeId;
 use crate::node::NodeId;
 use crate::tree::Tree;
 use futures_util::stream::{self, StreamExt};
-use libnthinstallchecks::{check_platform, PlatformEnv};
+use libnthinstallchecks::{check_engine, check_platform, PlatformEnv};
 use libnthpacote::fetcher::Opts as PacoteOpts;
 use libnthpacote::manifest;
 use libnthnpkgarg::{npa, SpecType};
@@ -34,6 +34,7 @@ pub enum BuildIdealTreeError {
     Fetch(String),
     Unmet { name: String, spec: String },
     Platform(String),
+    Engine(String),
     IterationLimit,
 }
 
@@ -42,7 +43,7 @@ impl fmt::Display for BuildIdealTreeError {
         match self {
             Self::Load(message) | Self::Fetch(message) => f.write_str(message),
             Self::Unmet { name, spec } => write!(f, "unable to resolve {name}@{spec}"),
-            Self::Platform(message) => f.write_str(message),
+            Self::Platform(message) | Self::Engine(message) => f.write_str(message),
             Self::IterationLimit => f.write_str("dependency planning exceeded its iteration limit"),
         }
     }
@@ -275,7 +276,7 @@ pub async fn build_ideal_tree_with_options(
         tree.remove_node(node_id);
     }
     tree.resolve_all_edges();
-    check_platforms(&mut tree)?;
+    check_engine_and_platforms(&mut tree, &pacote_options)?;
     if !used_ideal_cache {
         save_cached_ideal(path, &pacote_options, options, &tree);
     }
@@ -336,12 +337,23 @@ fn ideal_cache_key(
             *hash = hash.wrapping_mul(0x100000001b3);
         }
     }
-    // Key format version, nth version, platform, and every option that can
-    // change resolution. Bump the format version when the tree shape changes.
-    feed(&mut hash, b"v2\0");
+    // Key format version, nth version, platform, Node/npm versions (engine
+    // filtering), and every option that can change resolution. Bump the
+    // format version when the tree shape changes.
+    feed(&mut hash, b"v3\0");
     feed(
         &mut hash,
         opts.nth_version.as_deref().unwrap_or("unknown").as_bytes(),
+    );
+    feed(&mut hash, b"\0");
+    feed(
+        &mut hash,
+        opts.node_version.as_deref().unwrap_or("").as_bytes(),
+    );
+    feed(&mut hash, b"\0");
+    feed(
+        &mut hash,
+        opts.npm_version.as_deref().unwrap_or("").as_bytes(),
     );
     feed(&mut hash, b"\0");
     feed(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
@@ -475,11 +487,21 @@ fn save_cached_ideal(
     }
 }
 
-/// `#checkEngineAndPlatform()` platform half: non-optional mismatches fail
-/// with `EBADPLATFORM`; optional mismatches stay in the tree as inert nodes,
-/// so they appear in the lockfile but are not installed.
-fn check_platforms(tree: &mut Tree) -> Result<(), BuildIdealTreeError> {
+/// `#checkEngineAndPlatform()`: non-optional engine mismatches warn by default
+/// and fail with `EBADENGINE` under `engine-strict`; optional mismatches stay
+/// in the tree as inert nodes, so they appear in the lockfile but are not
+/// installed. The same applies to platform mismatches (`EBADPLATFORM`).
+fn check_engine_and_platforms(
+    tree: &mut Tree,
+    opts: &PacoteOpts,
+) -> Result<(), BuildIdealTreeError> {
     let environment = PlatformEnv::default();
+    let node_version = opts.node_version.as_deref();
+    let npm_version = if node_version.is_some() {
+        opts.npm_version.as_deref()
+    } else {
+        None
+    };
     let ids: Vec<_> = tree
         .nodes
         .iter()
@@ -494,7 +516,40 @@ fn check_platforms(tree: &mut Tree) -> Result<(), BuildIdealTreeError> {
         let package = node.package.clone();
         let optional = node.optional;
         let package_id = node.package_id();
-        if let Err(error) = check_platform(&package, false, &environment) {
+        if node_version.is_some() {
+            if let Err(error) = check_engine(
+                &package,
+                npm_version,
+                node_version,
+                if optional { false } else { opts.force },
+            ) {
+                if optional {
+                    mark_inert(tree, id);
+                    continue;
+                }
+                let message = format!(
+                    "{}: Unsupported engine for {}: wanted {} current {}",
+                    error.code,
+                    package_id,
+                    error
+                        .required
+                        .as_ref()
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    error
+                        .current
+                        .as_ref()
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                );
+                if opts.engine_strict {
+                    return Err(BuildIdealTreeError::Engine(message));
+                }
+                libnthproclog::log::warn(vec!["EBADENGINE".to_string(), message]);
+            }
+        }
+        let platform_force = if optional { false } else { opts.force };
+        if let Err(error) = check_platform(&package, platform_force, &environment) {
             if optional {
                 mark_inert(tree, id);
             } else {

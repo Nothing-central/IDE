@@ -308,11 +308,13 @@ fn manifest_cache_key(fetcher: &Fetcher) -> Option<String> {
     }
     let raw_spec = fetcher.spec.raw_spec.as_deref().unwrap_or("");
     Some(format!(
-        "pacote:manifest:{}:{}:{}|{}|{}",
+        "pacote:manifest:v2:{}:{}:{}|{}|{}|{}|{}",
         if fetcher.opts.full_metadata { "full" } else { "corgi" },
         packument_url(fetcher),
         raw_spec,
         fetcher.opts.default_tag,
+        fetcher.opts.node_version.as_deref().unwrap_or(""),
+        fetcher.opts.npm_version.as_deref().unwrap_or(""),
         fetcher.from,
     ))
 }
@@ -375,6 +377,14 @@ pub async fn manifest(fetcher: &mut Fetcher) -> Result<Manifest> {
         &PickOpts {
             default_tag: fetcher.opts.default_tag.clone(),
             before,
+            // Skip engine filtering entirely when Node.js is unavailable;
+            // otherwise use the same node/npm versions npm passes.
+            node_version: fetcher.opts.node_version.clone(),
+            npm_version: if fetcher.opts.node_version.is_some() {
+                fetcher.opts.npm_version.clone()
+            } else {
+                None
+            },
             ..Default::default()
         },
     )?;

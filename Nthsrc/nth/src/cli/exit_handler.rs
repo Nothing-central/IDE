@@ -118,7 +118,7 @@ impl ExitHandler {
         log::verbose(vec!["os".to_string(), format!("{} {}", os_type(), os_release())]);
         log::verbose(vec![
             "node".to_string(),
-            std::env::var("NTH_PROCESS_VERSION").unwrap_or_else(|_| "v0.0.0".into()),
+            libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into()),
         ]);
         log::verbose(vec!["npm ".to_string(), format!("v{}", npm.version())]);
 

@@ -560,4 +560,119 @@ mod tests {
         assert_eq!(picked["_outsideDependencyRange"], true);
         assert_eq!(picked["_isSemVerMajor"], true);
     }
+
+    fn engine_packument() -> Manifest {
+        json!({
+            "name": "vite",
+            "dist-tags": {"latest": "8.4.4"},
+            "versions": {
+                "6.4.6": {
+                    "name": "vite",
+                    "version": "6.4.6",
+                    "engines": {"node": "^18.0.0 || ^20.0.0 || >=22.0.0"}
+                },
+                "8.4.4": {
+                    "name": "vite",
+                    "version": "8.4.4",
+                    "engines": {"node": "^20.19.0 || >=22.12.0"}
+                }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn engine_incompatible_versions_sort_below_compatible_ones() {
+        let p = engine_packument();
+        let node20 = PickOpts {
+            node_version: Some("v20.15.1".to_string()),
+            npm_version: Some("v10.9.8".to_string()),
+            ..Default::default()
+        };
+        // Peer range used by vitest: latest vite 8 does not fit Node 20.15.1.
+        let picked = pick_manifest(&p, Some("^6.4.0 || ^7.0.0 || ^8.0.0"), &node20).unwrap();
+        assert_eq!(picked["version"], "6.4.6");
+        let picked = pick_manifest(&p, None, &node20).unwrap();
+        assert_eq!(picked["version"], "6.4.6");
+
+        let node22 = PickOpts {
+            node_version: Some("v22.12.0".to_string()),
+            ..node20.clone()
+        };
+        let picked = pick_manifest(&p, Some("^6.4.0 || ^7.0.0 || ^8.0.0"), &node22).unwrap();
+        assert_eq!(picked["version"], "8.4.4");
+
+        // No Node version detected: skip engine filtering, pick latest.
+        let no_node = PickOpts {
+            node_version: None,
+            npm_version: None,
+            ..Default::default()
+        };
+        let picked = pick_manifest(&p, None, &no_node).unwrap();
+        assert_eq!(picked["version"], "8.4.4");
+    }
+
+    #[test]
+    fn engine_checks_node_and_npm_not_os() {
+        let p = json!({
+            "name": "tool",
+            "dist-tags": {"latest": "2.0.0"},
+            "versions": {
+                "1.0.0": {"name": "tool", "version": "1.0.0"},
+                "2.0.0": {
+                    "name": "tool",
+                    "version": "2.0.0",
+                    "engines": {"node": ">=18", "npm": ">=99", "os": ["nope"]}
+                }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let opts = PickOpts {
+            node_version: Some("v20.15.1".to_string()),
+            npm_version: Some("v12.2.3".to_string()),
+            ..Default::default()
+        };
+        let picked = pick_manifest(&p, None, &opts).unwrap();
+        assert_eq!(picked["version"], "1.0.0");
+        // engines.os is not part of npm-pick-manifest engineOk.
+        let p2 = json!({
+            "name": "tool",
+            "dist-tags": {"latest": "2.0.0"},
+            "versions": {
+                "2.0.0": {"name": "tool", "version": "2.0.0", "engines": {"os": ["nope"]}}
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(pick_manifest(&p2, None, &opts).unwrap()["version"], "2.0.0");
+    }
+
+    #[test]
+    fn no_engine_compatible_version_falls_back_to_newest() {
+        let p = json!({
+            "name": "bad",
+            "dist-tags": {"latest": "2.0.0"},
+            "versions": {
+                "1.0.0": {"name": "bad", "version": "1.0.0", "engines": {"node": ">=30"}},
+                "2.0.0": {"name": "bad", "version": "2.0.0", "engines": {"node": ">=30"}}
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let opts = PickOpts {
+            node_version: Some("v20.15.1".to_string()),
+            ..Default::default()
+        };
+        // npm-pick-manifest does not throw when no version fits engines; the
+        // arborist engine check later warns (or fails with engine-strict).
+        assert_eq!(pick_manifest(&p, None, &opts).unwrap()["version"], "2.0.0");
+        // An exact version request is returned as-is regardless of engines.
+        assert_eq!(pick_manifest(&p, Some("1.0.0"), &opts).unwrap()["version"], "1.0.0");
+    }
 }

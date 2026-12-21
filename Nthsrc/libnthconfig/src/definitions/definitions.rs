@@ -289,9 +289,10 @@ fn process_platform() -> &'static str {
     }
 }
 
-/// `process.version`, see the module flag.
+/// `process.version`, see the module flag. Uses the same `node --version`
+/// detection as engine checks (with env overrides), falling back to `unknown`.
 fn node_version() -> String {
-    std::env::var("NTH_NODE_VERSION").unwrap_or_else(|_| "unknown".to_string())
+    libnthinstallchecks::node_version().unwrap_or_else(|| "unknown".to_string())
 }
 
 // ---------------------------------------------------------------------------

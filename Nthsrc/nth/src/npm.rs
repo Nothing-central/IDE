@@ -479,7 +479,9 @@ impl Npm {
         let mut flat = self.config.flat();
         flat.insert(
             "nodeVersion".to_string(),
-            Value::String(std::env::var("NTH_PROCESS_VERSION").unwrap_or_else(|_| "v0.0.0".into())),
+            Value::String(
+                libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into()),
+            ),
         );
         flat.insert("npmVersion".to_string(), Value::String(VERSION.to_string()));
         if let Some(command) = &self.command {

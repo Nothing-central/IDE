@@ -45,11 +45,17 @@ impl Nth {
     /// `<dir>/.nth-cache` and the public npm registry.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
+        let node_version = libnthinstallchecks::node_version();
+        let npm_version = node_version
+            .as_ref()
+            .map(|_| format!("v{}", VERSION));
         Nth {
             pacote: PacoteOpts {
                 cache: dir.join(".nth-cache"),
                 registry: Some("https://registry.npmjs.org/".to_string()),
                 prefer_online: true,
+                node_version,
+                npm_version,
                 nth_version: Some(crate::nth_version_string()),
                 ..PacoteOpts::default()
             },
@@ -88,6 +94,9 @@ impl Nth {
             .cloned()
             .collect();
 
+        if self.pacote.node_version.is_none() {
+            crate::cli::validate_engines::warn_missing_node_once();
+        }
         let mut pacote = self.pacote.clone();
         pacote.where_ = Some(where_.clone());
         pacote.ignore_scripts = request.ignore_scripts;

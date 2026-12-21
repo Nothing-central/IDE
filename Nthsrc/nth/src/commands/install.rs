@@ -143,6 +143,7 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
         "os",
         "cpu",
         "libc",
+        "engine-strict",
         "legacy-peer-deps",
         "strict-peer-deps",
         "install-strategy",
@@ -159,7 +160,15 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
     resolution_config.sort();
     let before = str_opt(&npm.config.get("before"));
     let default_tag = str_opt(&npm.config.get("tag")).unwrap_or_else(|| "latest".to_string());
+    let node_version = libnthinstallchecks::node_version();
+    let npm_version = node_version
+        .as_ref()
+        .map(|_| format!("v{}", crate::npm::VERSION));
     let pacote_options = PacoteOpts {
+        node_version,
+        npm_version,
+        engine_strict: bool_opt(&npm.config.get("engine-strict")),
+        force: bool_opt(&npm.config.get("force")),
         cache,
         registry: fetch.registry.clone(),
         offline: bool_opt(&npm.config.get("offline")),

@@ -12,11 +12,10 @@ use std::collections::BTreeMap;
 /// The parts of Node's `process` object that `lib/` uses.
 #[derive(Debug, Clone)]
 pub struct Process {
-    /// `process.version`. Unlike Node, a Rust binary has no interpreter version
-    /// to report. `current()` reads `NTH_PROCESS_VERSION` when set and otherwise
-    /// reports `"v0.0.0"`; `cli/validate-engines.js`'s message therefore needs a
-    /// real value supplied by the caller. FLAG: kept as a field (not deleted)
-    /// because the message text is part of the ported behaviour.
+    /// `process.version`. Reads `NTH_PROCESS_VERSION`/`NTH_NODE_VERSION` when
+    /// set, otherwise runs `node --version` once. Falls back to `"v0.0.0"` when
+    /// no Node.js is on PATH; the CLI then skips the npm engine warning and
+    /// prints one notice that Node.js was not found.
     pub version: String,
     /// `process.platform` — `"win32"`, `"linux"`, `"darwin"`, ...
     pub platform: String,
@@ -44,7 +43,8 @@ impl Process {
             other => other.to_string(),
         };
         Process {
-            version: std::env::var("NTH_PROCESS_VERSION").unwrap_or_else(|_| "v0.0.0".to_string()),
+            version: libnthinstallchecks::node_version()
+                .unwrap_or_else(|| "v0.0.0".to_string()),
             platform,
             env: std::env::vars().collect(),
             argv: std::env::args().collect(),

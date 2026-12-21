@@ -8,6 +8,7 @@ description = "Port of @npmcli/arborist for nth"
 libnthnpkgarg = { path = "../libnthnpkgarg" }
 libnthpackagejson = { path = "../libnthpackagejson" }
 libnthpacote = { path = "../libnthpacote" }
+libnthproclog = { path = "../libnthproclog" }
 libnthinstallchecks = { path = "../libnthinstallchecks" }
 libnthrunscript = { path = "../libnthrunscript" }
 libnthsemver = { path = "../libnthsemver" }
