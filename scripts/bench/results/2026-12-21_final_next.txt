@@ -1,0 +1,186 @@
+=== nth benchmark ===
+Date:      2026-12-21T14:19:39+09:00
+Packages:  next react react-dom
+Runs:      5 (+ 1 discarded warmup round(s))
+Timeout:   900s per command
+Scripts:   default (no --ignore-scripts passed for any tool)
+  Note on script defaults: npm/nth run lifecycle scripts by default;
+  bun only runs trustedDependencies scripts by default; pnpm v10+ restricts build scripts.
+Tools:
+  nth:  /home/Moonbug/dev/NothingSuite/IDE/Nthsrc/target/release/nth (12.2.3)
+  npm:  /run/user/1000/fnm_multishells/5393_1797823571235/bin/npm (10.9.8)
+  pnpm: SKIPPED (not installed)
+  bun:  /home/Moonbug/.bun/bin/bun (1.4.3)
+Skipped tools: none
+Results file:  /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/2026-12-21_final_next.txt
+
+=== Cache isolation sanity check (fake HOME) ===
+nth config get cache: /tmp/tmp.qIuhEurvBh/home/.npm
+npm config get cache: /tmp/tmp.qIuhEurvBh/home/.npm
+NOTE: both report $HOME/.npm; nth writes cacache directly under $HOME/.npm/{content-v2,index-v5} while npm writes under $HOME/.npm/_cacache, and each tool uses a separate fake $HOME per run.
+
+=== Warm-up round (discarded) ===
+  warmup #1 nth COLD: 43.042129s exit=0 nm_entries=21 lockfile=yes(package-lock.json)
+  warmup #1 bun COLD: 91.722364s exit=0 nm_entries=19 lockfile=yes(bun.lock)
+
+=== Measured runs (interleaved) ===
+  run #1 nth COLD: 39.913148s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 bun COLD: 35.277945s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #1 nth WARM: 0.277315s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 bun WARM: 0.394514s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #1 nth LOCKED: 0.315039s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #1 bun LOCKED: 0.286563s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth COLD: 56.161404s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 bun COLD: 40.114679s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth WARM: 0.284763s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 bun WARM: 0.372203s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #2 nth LOCKED: 0.276034s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #2 bun LOCKED: 0.293180s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth COLD: 36.398211s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 bun COLD: 49.140909s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth WARM: 0.306815s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 bun WARM: 0.360298s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #3 nth LOCKED: 0.271612s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #3 bun LOCKED: 0.298537s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #4 nth COLD: 40.145624s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #4 bun COLD: 42.727007s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #4 nth WARM: 0.293476s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #4 bun WARM: 0.383949s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #4 nth LOCKED: 0.267782s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #4 bun LOCKED: 0.285950s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #5 nth COLD: 36.038282s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #5 bun COLD: 38.830271s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #5 nth WARM: 0.343634s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #5 bun WARM: 0.349530s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+  run #5 nth LOCKED: 0.247759s exit=0 nm_entries=21 lockfile=yes(package-lock.json) status=OK
+  run #5 bun LOCKED: 0.251084s exit=0 nm_entries=19 lockfile=yes(bun.lock) status=OK
+
+=== Where each tool populated fake $HOME (run #1 COLD) ===
+nth:
+  $HOME/.cache
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+  $HOME/.npm
+  $HOME/.npm/CACHEDIR.TAG
+  $HOME/.npm/content-v2
+  $HOME/.npm/content-v2/sha512
+  $HOME/.npm/index-v5
+  $HOME/.npm/index-v5/00
+  $HOME/.npm/index-v5/01
+  $HOME/.npm/index-v5/02
+  $HOME/.npm/index-v5/05
+  $HOME/.npm/index-v5/07
+  $HOME/.npm/index-v5/08
+  $HOME/.npm/index-v5/09
+  $HOME/.npm/index-v5/0a
+  $HOME/.npm/index-v5/0b
+  $HOME/.npm/index-v5/11
+  $HOME/.npm/index-v5/12
+  $HOME/.npm/index-v5/14
+  $HOME/.npm/index-v5/16
+  $HOME/.npm/index-v5/17
+  $HOME/.npm/index-v5/18
+bun:
+  $HOME/.cache
+  $HOME/.cache/.bun
+  $HOME/.cache/.bun/install
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+
+=== nth NTH_TIMING=1 breakdown (run #1) ===
+--- nth COLD (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata          21.003s
+download (sum)            61.433s
+extract (sum)              8.941s
+link                       0.001s
+scripts                    0.000s
+SUM of phases             91.377s
+total wall clock          39.577s
+----------------------------
+registry requests          66
+tarballs downloaded        26
+total bytes downloaded     100072992 (95.44 MiB)
+peak in-flight downloads   7
+--- nth WARM (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.040s
+download (sum)             0.000s
+extract (sum)              0.113s
+link                       0.001s
+scripts                    0.000s
+SUM of phases              0.154s
+total wall clock           0.159s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+--- nth LOCKED (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.028s
+download (sum)             0.000s
+extract (sum)              0.141s
+link                       0.001s
+scripts                    0.000s
+SUM of phases              0.169s
+total wall clock           0.174s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+
+=== Raw per-run results ===
+tool	mode	run	secs	exit_code	nm_entries	lockfile	valid
+nth	COLD	1	39.913148	0	21	yes(package-lock.json)	OK
+bun	COLD	1	35.277945	0	19	yes(bun.lock)	OK
+nth	WARM	1	0.277315	0	21	yes(package-lock.json)	OK
+bun	WARM	1	0.394514	0	19	yes(bun.lock)	OK
+nth	LOCKED	1	0.315039	0	21	yes(package-lock.json)	OK
+bun	LOCKED	1	0.286563	0	19	yes(bun.lock)	OK
+nth	COLD	2	56.161404	0	21	yes(package-lock.json)	OK
+bun	COLD	2	40.114679	0	19	yes(bun.lock)	OK
+nth	WARM	2	0.284763	0	21	yes(package-lock.json)	OK
+bun	WARM	2	0.372203	0	19	yes(bun.lock)	OK
+nth	LOCKED	2	0.276034	0	21	yes(package-lock.json)	OK
+bun	LOCKED	2	0.293180	0	19	yes(bun.lock)	OK
+nth	COLD	3	36.398211	0	21	yes(package-lock.json)	OK
+bun	COLD	3	49.140909	0	19	yes(bun.lock)	OK
+nth	WARM	3	0.306815	0	21	yes(package-lock.json)	OK
+bun	WARM	3	0.360298	0	19	yes(bun.lock)	OK
+nth	LOCKED	3	0.271612	0	21	yes(package-lock.json)	OK
+bun	LOCKED	3	0.298537	0	19	yes(bun.lock)	OK
+nth	COLD	4	40.145624	0	21	yes(package-lock.json)	OK
+bun	COLD	4	42.727007	0	19	yes(bun.lock)	OK
+nth	WARM	4	0.293476	0	21	yes(package-lock.json)	OK
+bun	WARM	4	0.383949	0	19	yes(bun.lock)	OK
+nth	LOCKED	4	0.267782	0	21	yes(package-lock.json)	OK
+bun	LOCKED	4	0.285950	0	19	yes(bun.lock)	OK
+nth	COLD	5	36.038282	0	21	yes(package-lock.json)	OK
+bun	COLD	5	38.830271	0	19	yes(bun.lock)	OK
+nth	WARM	5	0.343634	0	21	yes(package-lock.json)	OK
+bun	WARM	5	0.349530	0	19	yes(bun.lock)	OK
+nth	LOCKED	5	0.247759	0	21	yes(package-lock.json)	OK
+bun	LOCKED	5	0.251084	0	19	yes(bun.lock)	OK
+
+=== Summary table (median / min / max in seconds) ===
+tool     mode      median(s)     min(s)     max(s)   valid   nm_entries
+----------------------------------------------------------------------
+nth      COLD      39.913148  36.038282  56.161404     5/5           21
+bun      COLD      40.114679  35.277945  49.140909     5/5           19
+nth      WARM       0.293476   0.277315   0.343634     5/5           21
+bun      WARM       0.372203   0.349530   0.394514     5/5           19
+nth      LOCKED     0.271612   0.247759   0.315039     5/5           21
+bun      LOCKED     0.286563   0.251084   0.298537     5/5           19
+
+INVALID runs: none
+
+Done. Saved to /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/2026-12-21_final_next.txt
