@@ -88,6 +88,12 @@ scripts themselves always receive writable copies.
 and one notice is printed. `NTH_PROCESS_VERSION` (or `NTH_NODE_VERSION`)
 overrides the detected version.
 
+The detected version is cached in nth's own cache directory
+(`$npm_config_cache` or `~/.npm`, file `_nth_node_version`) with the resolved
+`node` path, file size and modification time. A changed `node` executable
+invalidates the record and runs detection again. This avoids paying the
+`node --version` process startup cost on every nth run.
+
 ## What is not available
 
 - `install` and `uninstall` for global installs (`-g`) and workspaces. Both
