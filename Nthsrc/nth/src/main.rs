@@ -16,10 +16,22 @@ use nth::cli;
 use nth::process::Process;
 
 fn main() {
+    let trace = std::env::var_os("NTH_STARTUP_TRACE").is_some_and(|value| value == "1");
+    let t0 = std::time::Instant::now();
     let process = Process::current();
+    let t1 = std::time::Instant::now();
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let t2 = std::time::Instant::now();
     let code = cli::run(&process, |engines| {
         runtime.block_on(cli::entry::cli(&process, engines))
     });
+    if trace {
+        eprintln!(
+            "startup process={:.2}ms runtime={:.2}ms total={:.2}ms",
+            (t1 - t0).as_secs_f64() * 1000.0,
+            (t2 - t1).as_secs_f64() * 1000.0,
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     std::process::exit(code);
 }

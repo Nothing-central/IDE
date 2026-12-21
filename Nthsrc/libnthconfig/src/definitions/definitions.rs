@@ -73,6 +73,7 @@ fn build() -> Definitions {
     let mut entries = table::table();
 
     for definition in &mut entries {
+        let mut changed = true;
         match definition.key.as_str() {
             "editor" => definition.default = Value::String(default_editor()),
             "shell" => definition.default = Value::String(default_shell()),
@@ -92,12 +93,14 @@ fn build() -> Definitions {
             "local-address" => {
                 definition.types = crate::type_defs::local_address_types();
             }
-            _ => {}
+            _ => changed = false,
         }
         // `defaultDescription` / `typeDescription` are computed after
-        // `Object.assign` in the JS constructor, so the runtime defaults above
-        // must recompute them.
-        definition.recompute_descriptions();
+        // `Object.assign` in the JS constructor, so only runtime defaults that
+        // changed need to recompute them.
+        if changed {
+            definition.recompute_descriptions();
+        }
     }
 
     let index = entries

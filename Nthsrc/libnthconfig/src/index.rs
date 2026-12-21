@@ -556,17 +556,36 @@ impl Config {
             panic!("attempting to load npm config multiple times");
         }
 
+        let trace = std::env::var_os("NTH_STARTUP_TRACE").is_some_and(|value| value == "1");
+        let mark = |name: &str, start: &mut std::time::Instant| {
+            if trace {
+                eprintln!(
+                    "startup load_{name}={:.2}ms",
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
+                *start = std::time::Instant::now();
+            }
+        };
+        let mut t = std::time::Instant::now();
         self.load_defaults();
+        mark("defaults", &mut t);
         self.load_builtin_config();
+        mark("builtin", &mut t);
         self.load_cli()?;
+        mark("cli", &mut t);
         self.load_env();
+        mark("env", &mut t);
         self.load_project_config();
+        mark("project", &mut t);
         self.load_user_config();
+        mark("user", &mut t);
         self.load_global_config();
+        mark("global", &mut t);
 
         self.loaded = true;
         self.global_prefix = self.prefix();
         crate::set_envs::set_envs(self);
+        mark("set_envs", &mut t);
         Ok(())
     }
 

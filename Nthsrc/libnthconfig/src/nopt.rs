@@ -144,10 +144,12 @@ fn parse_args(
     unknown: &mut Vec<(String, Option<String>)>,
     abbrev_events: &mut Vec<(String, String)>,
 ) {
-    let names: Vec<String> = types.keys().cloned().collect();
-    let abbrevs = abbrev(&names);
-    let short_names: Vec<String> = shorthands.keys().cloned().collect();
-    let short_abbr = abbrev(&short_names);
+    // Abbreviation maps cover every option name and shorthand. Build them
+    // lazily: an argument that is an exact option name (and not a prefix of a
+    // longer option name) or an exact shorthand resolves without them. This
+    // keeps short commands like `--version` and ordinary flag parsing cheap.
+    let mut abbrevs_cache: Option<std::collections::BTreeMap<String, String>> = None;
+    let mut short_abbr_cache: Option<std::collections::BTreeMap<String, String>> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -171,9 +173,25 @@ fn parse_args(
             }
 
             // see if it's a shorthand; if so, splice and back up to re-parse
-            if let Some(expansion) =
-                resolve_short(&arg, shorthands, &abbrevs, &short_abbr, abbrev_events)
-            {
+            let stripped_arg = arg.trim_start_matches('-');
+            let expansion = if exact_option_name(types, stripped_arg) {
+                None
+            } else if let Some(exact) = shorthands.get(stripped_arg) {
+                Some(exact.clone())
+            } else {
+                if abbrevs_cache.is_none() {
+                    let names: Vec<String> = types.keys().cloned().collect();
+                    abbrevs_cache = Some(abbrev(&names));
+                }
+                if short_abbr_cache.is_none() {
+                    let short_names: Vec<String> = shorthands.keys().cloned().collect();
+                    short_abbr_cache = Some(abbrev(&short_names));
+                }
+                let abbrevs = abbrevs_cache.as_ref().expect("abbrevs built");
+                let short_abbr = short_abbr_cache.as_ref().expect("short abbrevs built");
+                resolve_short(&arg, shorthands, abbrevs, short_abbr, abbrev_events)
+            };
+            if let Some(expansion) = expansion {
                 args.splice(i..i + 1, expansion.clone());
                 if expansion.first() != Some(&arg) {
                     if i == 0 {
@@ -199,11 +217,19 @@ fn parse_args(
                 arg = arg[3..].to_string();
             }
 
-            // abbrev includes the original full string in its abbrev list
-            if let Some(resolved) = abbrevs.get(&arg) {
-                if resolved != &arg {
-                    abbrev_events.push((arg.clone(), resolved.clone()));
-                    arg = resolved.clone();
+            // abbrev includes the original full string in its abbrev list; an
+            // exact option name that is not a prefix of another option maps to
+            // itself, so the map is only needed for other names.
+            if !exact_option_name(types, &arg) {
+                if abbrevs_cache.is_none() {
+                    let names: Vec<String> = types.keys().cloned().collect();
+                    abbrevs_cache = Some(abbrev(&names));
+                }
+                if let Some(resolved) = abbrevs_cache.as_ref().and_then(|map| map.get(&arg)) {
+                    if resolved != &arg {
+                        abbrev_events.push((arg.clone(), resolved.clone()));
+                        arg = resolved.clone();
+                    }
                 }
             }
 
@@ -343,6 +369,18 @@ fn parse_args(
         remain.push(arg);
         i += 1;
     }
+}
+
+/// True when `name` is a known option name whose abbreviation entry maps to
+/// itself (no other option name starts with it). Such an argument never needs
+/// the full abbreviation map.
+fn exact_option_name(types: &Map<Vec<ConfigType>>, name: &str) -> bool {
+    if name.is_empty() || !types.contains_key(name) {
+        return false;
+    }
+    !types
+        .keys()
+        .any(|key| key.len() > name.len() && key.starts_with(name))
 }
 
 fn push_value(data: &mut Map, key: &str, value: Value, is_array: bool) {

@@ -151,8 +151,12 @@ impl Npm {
         ];
         argv.extend(process.argv.iter().skip(1).cloned());
 
-        let config = Config::new(ConfigOptions {
+        let startup_trace = std::env::var_os("NTH_STARTUP_TRACE").is_some_and(|value| value == "1");
+        let t_new = std::time::Instant::now();
+        let options = ConfigOptions {
             definitions: libnthconfig::definitions::definitions(),
+            shorthands: libnthconfig::definitions::DefinitionSet::shorthands(),
+            flatten: libnthconfig::flatten,
             argv: argv.clone(),
             npm_path: npm_root.clone(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -162,9 +166,27 @@ impl Npm {
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
+            env: std::env::vars().collect(),
+            platform: if cfg!(windows) {
+                "win32".to_string()
+            } else if cfg!(target_os = "macos") {
+                "darwin".to_string()
+            } else {
+                "linux".to_string()
+            },
+            exec_path: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("")),
+            exclude_npm_cwd: false,
             warn: false,
-            ..ConfigOptions::default()
-        });
+        };
+        let t_options = std::time::Instant::now();
+        let config = Config::new(options);
+        if startup_trace {
+            eprintln!(
+                "startup options={:.2}ms config_new={:.2}ms",
+                (t_options - t_new).as_secs_f64() * 1000.0,
+                t_options.elapsed().as_secs_f64() * 1000.0
+            );
+        }
 
         Npm {
             config,
@@ -194,7 +216,15 @@ impl Npm {
     }
 
     fn load_inner(&mut self) -> Result<LoadResult, NpmError> {
+        let startup_trace = std::env::var_os("NTH_STARTUP_TRACE").is_some_and(|value| value == "1");
+        let t_load = std::time::Instant::now();
         self.config.load().map_err(NpmError::from_config)?;
+        if startup_trace {
+            eprintln!(
+                "startup config_load={:.2}ms",
+                t_load.elapsed().as_secs_f64() * 1000.0
+            );
+        }
 
         // npm --versions
         let versions = self.config.get_in("versions", "cli");
