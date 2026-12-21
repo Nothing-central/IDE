@@ -333,3 +333,249 @@ the lockfile includes it for platform metadata. No install script ran on
 Linux in these measurements (fsevents is not usable on Linux). The earlier
 recursive node_modules scan reported one package with an install script but
 failed to print its name; this is tracked for re-check in the next pass.
+
+## Round 2: correctness, resolution without tree cache, LOCKED
+
+### 1. Close-out of the previous round
+
+- Crash-safety script rerun on the final binary (`target/release/nth`, lazy
+  nopt build): `CRASH_SAFETY_OK`. Baseline 10,932 files, hash `cdf828c2...`,
+  26 store entries. Kill during store population: 3 valid entries, 0 invalid,
+  1 tmp dir; rerun identical. Kill during placement (1 partial file): rerun
+  identical.
+- The BIG package with an install script found by the recursive scan of the
+  pre-engine-fix vite 8 tree was `ljharb-monorepo-symlink-test@0.0.0`
+  (`postinstall`). It is not in the engine-fixed BIG tree (it came from the
+  vite 8 dependency chain). `fsevents@2.3.3` (`os: darwin`, `install:
+  node-gyp rebuild`) is in the lockfile as optional and inert on Linux; it is
+  not installed.
+- After engine-aware picking (below), BIG resolves `esbuild@0.25.12`
+  (`postinstall: node install.js`). The current BIG installed tree has one
+  real package with an install script: `esbuild` (postinstall). nth runs it;
+  bun skips lifecycle scripts by default. NEXT still has none. A recursive
+  scan also finds `ljharb-monorepo-symlink-test@0.0.0` (`postinstall: lerna
+  bootstrap`), but that is a test fixture file inside the `resolve` tarball
+  (`node_modules/resolve/test/resolver/multirepo/package.json`), not an
+  installed package.
+
+### 2. Engine-aware version picking (commit `10e6676`)
+
+npm behavior (read from local npm 10.9.8 source, `npm-pick-manifest`,
+`npm-install-checks`, `@npmcli/arborist`):
+
+- `npm-pick-manifest` calls `checkEngine(manifest, npmVersion, nodeVersion)`.
+  `checkEngine` checks only `engines.node` against the Node version and
+  `engines.npm` against the npm version, using semver with
+  `{ includePrerelease: true }`. `engines.os/cpu/libc` are ignored by picking.
+- Pacote passes its options (`nodeVersion`, `npmVersion`) into pickManifest;
+  Arborist defaults `nodeVersion` to `process.version`, and npm's
+  `flatOptions` sets `nodeVersion = process.version`, `npmVersion =
+  pkg.version`.
+- Sorting prefers: not avoided, not restricted, not staged, (not deprecated
+  and engine ok), engine ok, not deprecated, highest semver. The default tag
+  version is used only if the range fits, it is not deprecated, and engine ok.
+  An exact version request returns that version without an engine check
+  (Arborist checks engines later).
+- If no version fits engines, pickManifest still returns the highest
+  semver matching version; it does not throw. Arborist's
+  `#checkEngineAndPlatform` then checks every non-optional node:
+  - default: warning `EBADENGINE` and install continues;
+  - `--engine-strict`: throws `EBADENGINE` and the install fails;
+  - `--force`: passes `force` to `checkEngine`, which sets `nodev = null`
+    (ignores `engines.node`) but still checks `engines.npm`;
+  - no version matches the range at all: `ETARGET`.
+  In reify, optional nodes are checked with `force = false` (ignores
+  `--force`/`--engine-strict`), and an engine/platform failure removes the
+  optional package.
+
+What nth did and changed:
+
+- nth always reported Node `v0.0.0`: `Process::current`, `flat_options`,
+  exit handler, config debug output read only `NTH_PROCESS_VERSION` with a
+  `v0.0.0` fallback, and `definitions.rs` read only `NTH_NODE_VERSION` with
+  `unknown`. `libnthpickmanifest` already had the npm engine sort code, but
+  registry.rs built `PickOpts` with `..Default::default()`, so
+  `node_version`/`npm_version` were always `None`.
+- Fix: `libnthinstallchecks::node_version()` runs `node --version` once
+  (validated `vX.Y.Z[-...]`), with `NTH_PROCESS_VERSION`/`NTH_NODE_VERSION`
+  overrides. If `node` is absent it returns `None`: the CLI prints one notice
+  `npm warn nth Node.js was not found on PATH; skipping engine checks.` and
+  skips the npm self-engine warning; engine filtering is skipped. No Node.js
+  is bundled and no install work shells out to node.
+- Pacote options now carry node/npm versions, engine-strict and force; they
+  reach `PickOpts`, manifest cache key (v2) and ideal-tree cache key (v3);
+  `engine-strict` is in the cache key's resolution flags. Arborist now checks
+  engines/warns/fails as above (optional mismatches become inert).
+- Verified CLI: `nth --version` warns about Node `v20.15.1` (npm 12.2.3 does
+  not support Node 20); `nth config ls` shows `; node version = v20.15.1`;
+  with `PATH` set to an empty directory it prints exactly one
+  `Node.js was not found on PATH; skipping engine checks.` notice and prints
+  `12.2.3`.
+- Tests added in libnthpickmanifest: vite-like packument picks `6.4.6` on
+  `v20.15.1` for `^6.4.0 || ^7.0.0 || ^8.0.0` and default tag, `8.4.4` on
+  `v22.12.0`, `8.4.4` when node version is `None`, checks engines.npm,
+  ignores engines.os, falls back to newest when nothing fits, and returns an
+  exact version even when its engine fails. Tests pass.
+
+BIG npm-vs-nth reference after the fix (`npm install --package-lock-only`
+with npm 10.9.8 on Node 20.15.1, fake HOMEs):
+
+- nth: 525 package entries, 520 distinct name@version; npm: 528 entries,
+  520 distinct name@version.
+- Resolved name@version set difference: **only npm = 0, only nth = 0**.
+  Both choose `vite@6.4.6`; both include the esbuild/rollup chain now.
+- Remaining differences:
+  - `license`: npm has it for 520 packages, nth omits it (521 lock
+    locations including root?); npm's Arborist `#fetchManifest` uses
+    `fullMetadata: true`, while nth fetches the corgi document which omits
+    `license`. Fetching full packuments for every package for this field is
+    not cheap (next's full document is tens of MB), so it is left documented.
+  - `libc`: 48 `@img/sharp-libvips-*` entries have `libc: ["glibc"]` in nth;
+    npm's lockfile has no `libc` there. nth fetches the full version document
+    when corgi omits libc, so it records the real field.
+  - Scoped `name` fields: 202 scoped entries had a redundant `name` in nth;
+    fixed in commit `6cfe27a` (`nameFromFolder` includes `@scope`; matches
+    `@npmcli/name-from-folder`). Checked by unit test.
+  - Hoisting/location layout: 4 nth-only locations and 7 npm-only locations
+    for `globals`, `json5`, `picomatch`, `fdir`; the set of name@version is
+    identical, but npm nests some copies differently (e.g. json5 1.0.2 under
+    tsconfig-paths vs nth under @babel/core). This is the existing simplified
+    placement/peer algorithm, not the version picker.
+  - `optional`/`peer` flag differences on 2 name@version entries
+    (`semver@7.8.6` optional, `fdir@6.5.0` peer).
+- `README.md` now documents read-only hardlinks/EACCES, `NTH_STORE_COPY=1` and
+  copy fallback, and Node detection (commit `1c48633`).
+
+### 3. BIG WARM without the tree cache
+
+3 interleaved runs, nth `NTH_NO_TREE_CACHE=1` vs bun, each tool with its own
+fresh fake HOME and one COLD prep, node_modules/lockfile/package.json reset
+before each WARM sample:
+
+| Tool | run 1 | run 2 | run 3 | median | min | max |
+|---|---:|---:|---:|---:|---:|---:|
+| nth no tree cache | 15.326701s | 14.648913s | 15.013471s | 15.013471s | 14.648913s | 15.326701s |
+| bun WARM | 1.223991s | 1.175545s | 1.177212s | 1.177212s | 1.175545s | 1.223991s |
+
+Profile (`NTH_TIMING=1`, traced run 15.356s): resolve/metadata 14.168s,
+download 0, extract sum 0.477s, link 0.007s, scripts 0.002s; registry
+requests 0; tarballs downloaded 0. Trace: fetch waves took 64ms/122ms/312ms/
+328ms/78ms/19ms/5ms/2ms/2ms, but gaps after waves were up to 5.2s. Cause:
+`place_dep` calls `tree.resolve_all_edges()` after every single placement,
+and `resolve_all_edges` re-runs `dep_valid` (npm-package-arg + semver parse)
+for every edge on every call (about 414 full passes over a growing 1,000+
+edge tree). The metadata/manifests were already disk-cache hits; this was
+CPU in edge resolution.
+
+Experiment 4 (kept, commit `df870ea`): memoize each edge's `dep_valid`
+result by a fingerprint of all inputs (target removed/is_link/name/pkg_name/
+version/resolved/integrity/realpath, requester path, edge spec/accept). Reuse
+it in `resolve_all_edges` while the inputs are unchanged.
+
+- 3 runs, same warm HOME/store, `NTH_NO_TREE_CACHE=1`, node_modules/lockfile
+  reset each run: 4.060380s, 4.025293s, 3.816355s; median **4.025293s**
+  (from 15.013471s; 3.7x faster). `NTH_TIMING`: resolve/metadata 2.983s,
+  total wall 3.559s.
+- Lockfile: 525 entries, 520 distinct name@version, `only_new = 0,
+  only_old = 0` against the saved pre-fix parity lock. Scoped redundant
+  `name` fields: 0 (was 202).
+- Remaining trace gaps were still per-placement edge passes (same `dep_valid`
+  fingerprinting on ~400k edge visits).
+
+Experiment 5 (kept, commit `3ef8782`): after `place_dep` adds/replaces a
+child, resolve only the edges that can see the new child (same name, requester
+in the child's parent subtree), edges pointing at a replaced node, and the
+new node's own edges. Maintain `edges_in` incrementally; deactivate edges
+drop out of `edges_in`. The loop-top full pass remains as a safety net.
+
+- 3 runs, same setup: 2.293716s, 2.009522s, 2.041072s; median **2.041072s**
+  (7.4x faster than 15.013s; 1.97x faster than Experiment 4).
+  `NTH_TIMING` run: resolve/metadata 1.228s, extract sum 0.460s, total wall
+  1.772s. Trace: waves fetch 2-369ms; remaining inter-wave gaps 6-108ms.
+- Lockfile JSON is **exactly equal** to the Experiment 4 lockfile (same
+  265,839 bytes, same packages map). Resolution results are unchanged.
+- First attempt (removing `resolve_all_edges` without incremental resolve)
+  failed with `unable to resolve semver@^6.3.1` because new edges were not
+  marked pending and `edges_in` was stale; replaced by the incremental pass.
+- Remaining BIG WARM no-cache gap to bun (1.177s median): ~0.86s, mostly
+  per-wave manifest disk-cache reads/JSON parsing (~0.8s) and placement
+  (~0.49s).
+
+Experiment 6 (reverted): parallelize the per-entry preparation in
+`place_many` (marker read, file-list parse, directory creation) across the
+same 8 workers as file placement. 3 LOCKED runs: 0.997512s, 0.930916s,
+0.877458s; median **0.930916s** against baseline 1.030741s, 0.980857s,
+0.974276s (median 0.980857s). Trace showed prep 234ms -> 184ms. The 50ms
+median gain is smaller than the 57ms baseline spread, so the KEEP rule
+rejects it; reverted. The installed-tree content hash also differed between
+the two runs, so it was not kept without that check.
+
+Experiment 7 (kept, commit `a5fcd62`): startup of every nth process
+paid `node --version` (~170-245ms measured; `nth --version` 0.246s with Node
+on PATH versus 0.068s with `NTH_PROCESS_VERSION` or no Node on PATH). That
+is why LOCKED external wall time (~0.93s) was ~0.25s more than the internal
+`NTH_TIMING` wall (`0.716s`). Cache the detected version in nth's own cache
+directory (`$npm_config_cache` or `~/.npm`, file `_nth_node_version`) with
+the resolved node path, size and mtime; any change re-runs detection. Unit
+tests cover valid formats, first-line parsing and identity mismatch. README
+documents the cache.
+
+- Measured (`nth --version`, same fake HOME): first run 0.2099s (runs Node
+  and writes the cache), next runs 0.0484s and 0.0477s. Cache content:
+  `v20.15.1 | /usr/bin/node | 26704 | 1720512124 | 0`. With `PATH` set to
+  an empty directory: rc=0, stdout `12.2.3`, one stderr notice
+  `npm warn nth Node.js was not found on PATH; skipping engine checks.`
+- BIG LOCKED 3 runs: 0.891139s, 0.881116s, 0.880353s; median **0.881116s**
+  (from 0.981s baseline; 100ms gain, beyond the 57ms baseline spread).
+  Installed tree hash deterministic across runs: `5e8d89a7b07d3114`
+  (34,617 files, 2,440 dirs, including 30 bin symlinks). Two identical runs
+  gave the same hash; the earlier baseline hash file was recorded before the
+  exp6 experiment and did not match, so final hash was verified on repeated
+  final-binary runs.
+- BIG WARM no-cache final binary 3 runs: 2.374737s, 1.991028s, 1.947402s;
+  median **1.991028s**, lockfile exactly equal to the Experiment 4/5 lock.
+  `NTH_TIMING` run: resolve 1.277s, extract sum 0.484s, total wall 1.855s.
+
+Experiment 8 (kept, commit `088ca82`): trace of final LOCKED run:
+resolve 0.223s, batch place 0.477s (prep ~0.24s + 34,587 links 0.216s on 8
+threads), link 0.006s, scripts 0.002s, internal wall 0.771s, external 0.877s.
+`save_cached_ideal` still serialized and wrote the `_nth_ideal` tree cache at
+the end of every run, including runs that loaded a package-lock; those runs
+never read the tree cache (it is only read in the no-lockfile branch). A test
+with `NTH_NO_TREE_CACHE=1` (skip save) gave 0.827146s, 0.832420s, 0.831314s,
+median 0.831314s, about 50ms faster. Change: save the ideal tree cache only
+when the run did not load a lockfile.
+
+- BIG LOCKED 3 runs: 0.836689s, 0.833016s, 0.779289s; median **0.833016s**
+  (from 0.981s baseline; 148ms total gain across Experiments 7 and 8).
+- `_nth_ideal` files/mtimes unchanged during LOCKED runs. Fresh no-lockfile
+  WARM resolution without an ideal cache wrote one `_nth_ideal` file (2.20s);
+  the next no-lockfile run reused it in 0.83s.
+
+### Round 2 result summary and caveats
+
+- Correctness: BIG resolved name@version sets equal to npm (`only npm = 0,
+  only nth = 0`; 520 each; vite 6.4.6). Remaining lock differences: license
+  omitted by nth (corgi metadata; npm fetches full packuments), libc extra in
+  nth, hoisting locations for 4/7 nested copies, two optional/peer flag
+  differences, scoped `name` fields fixed. Engine tests pass; no-PATH notice
+  verified.
+- BIG WARM with `NTH_NO_TREE_CACHE=1`: 15.013s -> 4.025s (Exp 4) -> 2.041s
+  (Exp 5); final binary with Node version cache: median 1.991s (runs
+  2.375s, 1.991s, 1.947s). Resolution lockfile is byte-for-byte identical to
+  the fresh resolution lock after Exp 4. Still slower than bun (1.177s
+  median) by ~0.8s; remaining cost is per-wave manifest disk-cache reads and
+  JSON parsing (~0.8s) plus placement (~0.5s).
+- BIG LOCKED: 0.981s baseline -> 0.881s (Exp 7) -> **0.833s** median
+  (Exp 8); compatible bun target from the previous round was 0.71s, so the
+  gap is not closed (about 0.12s remains; internal breakdown resolve 0.22s,
+  placement ~0.48s, process/startup ~0.10s).
+- NEXT LOCKED/WARM/COLD and BIG COLD not re-measured this round (network
+  degraded ~1.17 MB/s); no new regression expected in those paths, but the
+  engine-aware tree changed BIG dependencies (esbuild chain added).
+- Unverified: real install on Windows/macOS; node version cache behavior if
+  `node` is replaced but keeps same size/mtime (identity check uses path,
+  size, mtime); lockfile license/full-metadata parity; bun install-script
+  behavior differences; cross-platform hardlink fallback.
+- Test command: `cd Nthsrc && CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+  cargo test --workspace --offline` (see final run log).
