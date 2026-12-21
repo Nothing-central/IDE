@@ -13,6 +13,8 @@ pub struct Tree {
     pub root: NodeId,
     pub nodes: Vec<NodeData>,
     pub edges: Vec<EdgeData>,
+    /// Memoized `dep_valid` result per edge: (target, fingerprint, valid).
+    edge_valid: Vec<Option<(NodeId, u64, bool)>>,
 }
 
 impl Tree {
@@ -35,6 +37,7 @@ impl Tree {
             root: NodeId(0),
             nodes: vec![root],
             edges: Vec::new(),
+            edge_valid: Vec::new(),
         };
         tree.rebuild_edges_for(NodeId(0));
         tree
@@ -238,6 +241,7 @@ impl Tree {
             node.edges_in.clear();
         }
         let edge_count = self.edges.len();
+        self.edge_valid.resize(edge_count, None);
         for idx in 0..edge_count {
             if !self.edges[idx].active {
                 continue;
@@ -246,6 +250,7 @@ impl Tree {
             if self.nodes[from_id.0].removed {
                 self.edges[idx].to = None;
                 self.edges[idx].error = None;
+                self.edge_valid[idx] = None;
                 continue;
             }
             let name = self.edges[idx].name.clone();
@@ -267,12 +272,21 @@ impl Tree {
             }
 
             if let Some(target_id) = found {
-                let valid = dep_valid(
-                    &self.nodes[target_id.0],
-                    &spec,
-                    accept.as_deref(),
-                    &self.nodes[from_id.0],
-                );
+                let target = &self.nodes[target_id.0];
+                let from = &self.nodes[from_id.0];
+                let fingerprint = edge_fingerprint(target, from, &spec, accept.as_deref());
+                let valid = match self.edge_valid[idx] {
+                    Some((cached_target, cached_fp, cached_valid))
+                        if cached_target == target_id && cached_fp == fingerprint =>
+                    {
+                        cached_valid
+                    }
+                    _ => {
+                        let valid = dep_valid(target, &spec, accept.as_deref(), from);
+                        self.edge_valid[idx] = Some((target_id, fingerprint, valid));
+                        valid
+                    }
+                };
                 self.edges[idx].to = Some(target_id);
                 self.edges[idx].error = if valid {
                     None
@@ -281,6 +295,7 @@ impl Tree {
                 };
                 self.nodes[target_id.0].edges_in.push(EdgeId(idx));
             } else {
+                self.edge_valid[idx] = None;
                 self.edges[idx].to = None;
                 self.edges[idx].error = Some(EdgeError::Missing);
             }
@@ -314,4 +329,36 @@ impl Tree {
     pub fn root_path(&self) -> &PathBuf {
         &self.nodes[self.root.0].path
     }
+}
+
+/// Fingerprint of the inputs to `dep_valid` for one resolved edge. When this
+/// does not change, the cached validity result is reused instead of parsing
+/// the spec and semver range again.
+fn edge_fingerprint(
+    target: &NodeData,
+    requester: &NodeData,
+    spec: &str,
+    accept: Option<&str>,
+) -> u64 {
+    fn feed(hash: &mut u64, bytes: &[u8]) {
+        for &byte in bytes {
+            *hash ^= byte as u64;
+            *hash = hash.wrapping_mul(0x100000001b3);
+        }
+        *hash ^= 0xff;
+        *hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let mut hash = 0xcbf29ce484222325u64;
+    feed(&mut hash, &[target.removed as u8, target.is_link as u8]);
+    feed(&mut hash, target.name.as_bytes());
+    feed(&mut hash, target.pkg_name.as_bytes());
+    feed(&mut hash, target.version().unwrap_or("").as_bytes());
+    feed(&mut hash, target.resolved.as_deref().unwrap_or("").as_bytes());
+    feed(&mut hash, target.integrity.as_deref().unwrap_or("").as_bytes());
+    feed(&mut hash, target.realpath.to_string_lossy().as_bytes());
+    feed(&mut hash, requester.path.to_string_lossy().as_bytes());
+    feed(&mut hash, spec.as_bytes());
+    feed(&mut hash, accept.unwrap_or("").as_bytes());
+    feed(&mut hash, &[accept.is_some() as u8]);
+    hash
 }
