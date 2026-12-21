@@ -120,9 +120,11 @@ pub async fn build_ideal_tree_with_options(
         )));
     }
     let mut used_ideal_cache = false;
+    let mut had_lockfile = true;
     let mut tree = match load_virtual(path).await {
         Ok(tree) => tree,
         Err(LoadVirtualError::NoLockfile) => {
+            had_lockfile = false;
             let cached = load_cached_ideal(path, &pacote_options, options);
             match cached {
                 Some(bytes) => {
@@ -277,7 +279,10 @@ pub async fn build_ideal_tree_with_options(
     }
     tree.resolve_all_edges();
     check_engine_and_platforms(&mut tree, &pacote_options)?;
-    if !used_ideal_cache {
+    // The ideal-tree cache is only read when no lockfile exists. A run that
+    // loaded a lockfile never consumes a tree cache, so do not spend time
+    // serializing and writing one.
+    if !used_ideal_cache && !had_lockfile {
         save_cached_ideal(path, &pacote_options, options, &tree);
     }
     Ok(tree)
