@@ -158,8 +158,9 @@ impl Tree {
         for link_id in links_in {
             self.set_link_target(link_id, None);
         }
-        for edge_id in self.nodes[id.0].edges_out.values().copied() {
-            self.edges[edge_id.0].active = false;
+        let outgoing: Vec<_> = self.nodes[id.0].edges_out.values().copied().collect();
+        for edge_id in outgoing {
+            self.deactivate_edge(edge_id);
         }
         self.nodes[id.0].removed = true;
     }
@@ -170,7 +171,7 @@ impl Tree {
     pub fn rebuild_edges_for(&mut self, node_id: NodeId) {
         let old_edges: Vec<_> = self.nodes[node_id.0].edges_out.values().copied().collect();
         for edge_id in old_edges {
-            self.edges[edge_id.0].active = false;
+            self.deactivate_edge(edge_id);
         }
         self.nodes[node_id.0].edges_out.clear();
         if self.nodes[node_id.0].is_link {
@@ -231,6 +232,123 @@ impl Tree {
                 None,
             ));
             self.nodes[node_id.0].edges_out.insert(name, edge_id);
+        }
+    }
+
+    fn deactivate_edge(&mut self, edge_id: EdgeId) {
+        let edge = &mut self.edges[edge_id.0];
+        edge.active = false;
+        if let Some(target_id) = edge.to.take() {
+            if let Some(pos) = self.nodes[target_id.0]
+                .edges_in
+                .iter()
+                .position(|e| e.0 == edge_id.0)
+            {
+                self.nodes[target_id.0].edges_in.remove(pos);
+            }
+        }
+        edge.error = None;
+        if let Some(slot) = self.edge_valid.get_mut(edge_id.0) {
+            *slot = None;
+        }
+    }
+
+    /// Resolve one active edge, keeping `edges_in` and the validity cache
+    /// consistent with a full `resolve_all_edges` pass.
+    fn resolve_edge(&mut self, idx: usize) {
+        if idx >= self.edge_valid.len() {
+            self.edge_valid.resize(self.edges.len(), None);
+        }
+        if !self.edges[idx].active {
+            return;
+        }
+        let old_to = self.edges[idx].to.take();
+        if let Some(target_id) = old_to {
+            if let Some(pos) = self.nodes[target_id.0]
+                .edges_in
+                .iter()
+                .position(|e| e.0 == idx)
+            {
+                self.nodes[target_id.0].edges_in.remove(pos);
+            }
+        }
+        self.edges[idx].error = None;
+        let from_id = self.edges[idx].from;
+        if self.nodes[from_id.0].removed {
+            self.edge_valid[idx] = None;
+            return;
+        }
+        let mut cur = Some(from_id);
+        let mut found = None;
+        while let Some(cid) = cur {
+            if let Some(&target_id) = self.nodes[cid.0].children.get(&self.edges[idx].name) {
+                if !self.nodes[target_id.0].removed {
+                    found = Some(target_id);
+                    break;
+                }
+            }
+            cur = self.nodes[cid.0].parent.or(self.nodes[cid.0].fs_parent);
+        }
+        if let Some(target_id) = found {
+            let (fingerprint, valid) = {
+                let edge = &self.edges[idx];
+                let target = &self.nodes[target_id.0];
+                let from = &self.nodes[from_id.0];
+                let fingerprint = edge_fingerprint(target, from, &edge.spec, edge.accept.as_deref());
+                let valid = match self.edge_valid[idx] {
+                    Some((cached_target, cached_fp, cached_valid))
+                        if cached_target == target_id && cached_fp == fingerprint =>
+                    {
+                        cached_valid
+                    }
+                    _ => dep_valid(target, &edge.spec, edge.accept.as_deref(), from),
+                };
+                (fingerprint, valid)
+            };
+            self.edge_valid[idx] = Some((target_id, fingerprint, valid));
+            self.edges[idx].to = Some(target_id);
+            self.edges[idx].error = if valid {
+                None
+            } else {
+                Some(EdgeError::Invalid)
+            };
+            self.nodes[target_id.0].edges_in.push(EdgeId(idx));
+        } else {
+            self.edge_valid[idx] = None;
+            self.edges[idx].error = Some(EdgeError::Missing);
+        }
+    }
+
+    /// Incremental equivalent of `resolve_all_edges` after adding/replacing
+    /// `child_id` as child `name` of `target_id`: only edges that can see the
+    /// new child, edges that pointed at a replaced node, and the new node's
+    /// own edges need re-resolution. The next loop-top full pass remains a
+    /// safety net.
+    pub fn resolve_after_placement(&mut self, target_id: NodeId, name: &str, child_id: NodeId) {
+        let edge_count = self.edges.len();
+        self.edge_valid.resize(edge_count, None);
+        let new_edges: Vec<usize> = self.nodes[child_id.0]
+            .edges_out
+            .values()
+            .map(|e| e.0)
+            .collect();
+        for idx in 0..edge_count {
+            if new_edges.contains(&idx) {
+                continue;
+            }
+            let affected = {
+                let edge = &self.edges[idx];
+                edge.active
+                    && ((edge.name == name
+                        && is_descendant_or_self(&self.nodes, edge.from, target_id))
+                        || edge.to == Some(child_id))
+            };
+            if affected {
+                self.resolve_edge(idx);
+            }
+        }
+        for idx in new_edges {
+            self.resolve_edge(idx);
         }
     }
 
@@ -328,6 +446,18 @@ impl Tree {
 
     pub fn root_path(&self) -> &PathBuf {
         &self.nodes[self.root.0].path
+    }
+}
+
+fn is_descendant_or_self(nodes: &[NodeData], mut node: NodeId, ancestor: NodeId) -> bool {
+    loop {
+        if node == ancestor {
+            return true;
+        }
+        match nodes[node.0].parent.or(nodes[node.0].fs_parent) {
+            Some(parent) => node = parent,
+            None => return false,
+        }
     }
 }
 

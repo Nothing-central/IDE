@@ -88,7 +88,7 @@ pub fn place_dep(
 
     let replaced = tree.node(target_id).children.contains_key(&edge.name);
     let id = tree.add_child(target_id, &edge.name, package, resolved, integrity);
-    tree.resolve_all_edges();
+    tree.resolve_after_placement(target_id, &edge.name, id);
     if replaced {
         Ok(PlacementResult::Replaced(id))
     } else {
