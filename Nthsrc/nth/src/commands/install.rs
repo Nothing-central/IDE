@@ -132,6 +132,33 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
     let fetch = npm.fetch_options();
     let cache = npm.cache();
     let local_prefix = npm.local_prefix();
+    // Every config value that can change resolution is part of the ideal-tree
+    // cache key. Values are sorted so the key does not depend on config order.
+    let mut resolution_config: Vec<(String, String)> = Vec::new();
+    for key in [
+        "before",
+        "tag",
+        "omit",
+        "include",
+        "os",
+        "cpu",
+        "libc",
+        "legacy-peer-deps",
+        "strict-peer-deps",
+        "install-strategy",
+        "prefer-dedupe",
+        "force",
+        "min-release-age",
+        "min-release-age-exclude",
+        "workspace",
+        "workspaces",
+        "include-workspace-root",
+    ] {
+        resolution_config.push((key.to_string(), format!("{:?}", npm.config.get(key))));
+    }
+    resolution_config.sort();
+    let before = str_opt(&npm.config.get("before"));
+    let default_tag = str_opt(&npm.config.get("tag")).unwrap_or_else(|| "latest".to_string());
     let pacote_options = PacoteOpts {
         cache,
         registry: fetch.registry.clone(),
@@ -142,6 +169,10 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
         foreground_scripts,
         script_shell,
         prefix: Some(local_prefix),
+        before,
+        default_tag,
+        nth_version: Some(crate::nth_version_string()),
+        resolution_config,
         fetch,
         ..PacoteOpts::default()
     };

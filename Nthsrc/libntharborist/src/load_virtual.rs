@@ -154,8 +154,8 @@ async fn load_virtual_inner(
     packages_by_key.remove("");
 
     let mut node_ids = BTreeMap::from([(String::new(), tree.root)]);
-    let mut locations: Vec<_> = if preserve_order {
-        let mut ordered: Vec<String> = ordered_keys
+    let locations: Vec<_> = if preserve_order {
+        let ordered: Vec<String> = ordered_keys
             .into_iter()
             .filter(|key| key != "" && packages_by_key.contains_key(key))
             .collect();
@@ -164,7 +164,7 @@ async fn load_virtual_inner(
         // hand-edited.
         let mut seen = std::collections::HashSet::new();
         let mut result = Vec::with_capacity(ordered.len());
-        let mut push_location = |location: &str,
+        let push_location = |location: &str,
                                   result: &mut Vec<String>,
                                   seen: &mut std::collections::HashSet<String>| {
             if !seen.insert(location.to_string()) {
@@ -185,7 +185,6 @@ async fn load_virtual_inner(
                 result.push(location.clone());
             }
         }
-        ordered.clear();
         result
     } else {
         let mut all: Vec<_> = packages_by_key.keys().cloned().collect();

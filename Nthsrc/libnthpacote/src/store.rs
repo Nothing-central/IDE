@@ -7,9 +7,14 @@
 //! with an ok file, and then atomically renamed into place. A later run only
 //! trusts an entry that has the marker file.
 //!
-//! Files are placed into `node_modules` by reflink (FICLONE) when the
-//! filesystem supports it and by copy otherwise. They are never hardlinked,
-//! so editing a file in `node_modules` cannot change the store copy.
+//! Script-less packages are placed as hardlinks to read-only store files
+//! (write bits cleared). An in-place edit of a hardlinked file in
+//! `node_modules` fails with EACCES, and an atomic rename replaces only the
+//! `node_modules` path, so the store copy cannot be changed through
+//! `node_modules`. Packages that run install lifecycle scripts are copied and
+//! restored writable; copies are also used when the caller forces them (root
+//! install scripts, patch-package, or `NTH_STORE_COPY=1`) or when hardlinks
+//! are not supported. A copy is always independent of the store.
 
 use libnthtar::ExtractOptions;
 use std::collections::HashSet;
@@ -235,15 +240,21 @@ fn make_store_files_read_only(
 
 /// Place the files of one store entry into `dest`.
 pub fn place_from_store(entry: &Path, dest: &Path) -> io::Result<()> {
-    place_many(&[(entry.to_path_buf(), dest.to_path_buf())])
+    place_from_store_opt(entry, dest, false)
+}
+
+/// Place the files of one store entry into `dest`. With `force_copy`, every
+/// file is copied and restored writable even for script-less packages.
+pub fn place_from_store_opt(entry: &Path, dest: &Path, force_copy: bool) -> io::Result<()> {
+    place_many(&[(entry.to_path_buf(), dest.to_path_buf())], force_copy)
 }
 
 /// Place several store entries into their destinations with one shared
 /// parallel worker pool.
-pub fn place_many(items: &[(PathBuf, PathBuf)]) -> io::Result<()> {
+pub fn place_many(items: &[(PathBuf, PathBuf)], force_copy: bool) -> io::Result<()> {
     let mut files: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for (entry, dest) in items {
-        let copy = requires_copy(entry);
+        let copy = force_copy || requires_copy(entry);
         fs::create_dir_all(dest)?;
         match fs::read(entry.join(FILES_LIST)) {
             Ok(listing) => {
@@ -272,7 +283,7 @@ pub fn place_many(items: &[(PathBuf, PathBuf)]) -> io::Result<()> {
             }
         }
     }
-    place_files(files)
+    place_files(files, force_copy)
 }
 
 #[cfg(unix)]
@@ -287,7 +298,7 @@ fn join_rel(base: &Path, bytes: &[u8]) -> PathBuf {
     base.join(relative.as_ref())
 }
 
-fn place_files(files: Vec<(PathBuf, PathBuf, bool)>) -> io::Result<()> {
+fn place_files(files: Vec<(PathBuf, PathBuf, bool)>, force_copy: bool) -> io::Result<()> {
     let started = crate::timing::start();
     let threads = if files.len() > 256 {
         std::thread::available_parallelism()
@@ -300,7 +311,7 @@ fn place_files(files: Vec<(PathBuf, PathBuf, bool)>) -> io::Result<()> {
     let result = if threads <= 1 {
         let mut result = Ok(());
         for (src, dst, copy) in &files {
-            if let Err(err) = place_one(src, dst, *copy) {
+            if let Err(err) = place_one(src, dst, *copy || force_copy) {
                 result = Err(err);
                 break;
             }
@@ -326,7 +337,7 @@ fn place_files(files: Vec<(PathBuf, PathBuf, bool)>) -> io::Result<()> {
                             break;
                         }
                         let (src, dst, copy) = &files[index];
-                        if let Err(err) = place_one(src, dst, *copy) {
+                        if let Err(err) = place_one(src, dst, *copy || force_copy) {
                             failed.store(true, Ordering::Relaxed);
                             if let Ok(mut slot) = error.lock() {
                                 if slot.is_none() {
@@ -505,7 +516,11 @@ mod tests {
         }
         // An in-place edit of the shared inode is denied, so the store copy
         // cannot be changed through node_modules.
-        assert!(fs::write(&installed, "modified\n").is_err());
+        let err = fs::write(&installed, "modified\n").unwrap_err();
+        #[cfg(unix)]
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        #[cfg(not(unix))]
+        let _ = err;
         assert_eq!(
             fs::read_to_string(entry.join("index.js")).unwrap(),
             "module.exports = 'original'\n"
@@ -521,6 +536,32 @@ mod tests {
             "a\n"
         );
         assert!(!dest2.path().join(MARKER).exists());
+    }
+
+    #[test]
+    fn forced_copy_keeps_store_untouched_and_is_writable() {
+        let (_src, data) = fixture();
+        let cache = tempfile::tempdir().unwrap();
+        let params = PlacementParams::default();
+        let key = key("sha512-force-copy-test", &params);
+        let entry = populate(&data, cache.path(), &key, &params).unwrap();
+        assert!(!requires_copy(&entry));
+        let dest = tempfile::tempdir().unwrap();
+        place_from_store_opt(&entry, dest.path(), true).unwrap();
+        let installed = dest.path().join("index.js");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_ne!(
+                fs::metadata(&installed).unwrap().ino(),
+                fs::metadata(entry.join("index.js")).unwrap().ino()
+            );
+        }
+        fs::write(&installed, "patched by root script\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(entry.join("index.js")).unwrap(),
+            "module.exports = 'original'\n"
+        );
     }
 
     #[test]

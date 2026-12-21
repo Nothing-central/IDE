@@ -11,6 +11,13 @@
 pub mod api;
 pub mod base_cmd;
 pub mod cli;
+
+/// Version string used in cache keys: the nth crate version plus the npm
+/// version this port follows.
+pub fn nth_version_string() -> String {
+    format!("nth {} (npm {})", env!("CARGO_PKG_VERSION"), crate::npm::VERSION)
+}
+
 pub mod commands;
 pub mod npm;
 pub mod process;

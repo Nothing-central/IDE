@@ -82,10 +82,22 @@ fi
 
 TOOLS=()
 SKIPPED=()
-TOOLS+=("nth")
-if [[ -n "$NPM_BIN" ]]; then TOOLS+=("npm"); else SKIPPED+=("npm"); fi
-if [[ -n "$PNPM_BIN" ]]; then TOOLS+=("pnpm"); else SKIPPED+=("pnpm"); fi
-if [[ -n "$BUN_BIN" ]]; then TOOLS+=("bun"); else SKIPPED+=("bun"); fi
+if [[ -n "${BENCH_TOOLS:-}" ]]; then
+  for t in $BENCH_TOOLS; do
+    case "$t" in
+      nth) TOOLS+=("nth") ;;
+      npm) if [[ -n "$NPM_BIN" ]]; then TOOLS+=("npm"); else SKIPPED+=("npm"); fi ;;
+      pnpm) if [[ -n "$PNPM_BIN" ]]; then TOOLS+=("pnpm"); else SKIPPED+=("pnpm"); fi ;;
+      bun) if [[ -n "$BUN_BIN" ]]; then TOOLS+=("bun"); else SKIPPED+=("bun"); fi ;;
+      *) echo "ERROR: unknown tool in BENCH_TOOLS: $t" >&2; exit 1 ;;
+    esac
+  done
+else
+  TOOLS+=("nth")
+  if [[ -n "$NPM_BIN" ]]; then TOOLS+=("npm"); else SKIPPED+=("npm"); fi
+  if [[ -n "$PNPM_BIN" ]]; then TOOLS+=("pnpm"); else SKIPPED+=("pnpm"); fi
+  if [[ -n "$BUN_BIN" ]]; then TOOLS+=("bun"); else SKIPPED+=("bun"); fi
+fi
 
 tool_bin() {
   case "$1" in
@@ -166,6 +178,13 @@ run_isolated() {
   if [[ -n "${SSL_CERT_DIR:-}" ]]; then env_args+=("SSL_CERT_DIR=$SSL_CERT_DIR"); fi
   if [[ "$timing_flag" == "1" && "$tool" == "nth" ]]; then
     env_args+=("NTH_TIMING=1")
+  fi
+  if [[ "$tool" == "nth" ]]; then
+    for passthrough in NTH_NO_TREE_CACHE NTH_STORE_COPY NTH_PREFETCH_AUDIT; do
+      if [[ -n "${!passthrough:-}" ]]; then
+        env_args+=("$passthrough=${!passthrough}")
+      fi
+    done
   fi
 
   (

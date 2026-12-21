@@ -105,8 +105,18 @@ pub async fn build_ideal_tree_with_options(
             std::collections::HashMap::new(),
         )));
     }
+    // `NTH_META_CONCURRENCY` overrides metadata concurrency for both the
+    // resolve wave and speculative manifest warm-ups (determinism tests use
+    // 1; the default stays 15 / 32).
+    let meta_override = std::env::var("NTH_META_CONCURRENCY")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value >= 1);
+    let meta_concurrency = meta_override.unwrap_or(15);
     if pacote_options.warm_limit.is_none() {
-        pacote_options.warm_limit = Some(Arc::new(tokio::sync::Semaphore::new(32)));
+        pacote_options.warm_limit = Some(Arc::new(tokio::sync::Semaphore::new(
+            meta_override.unwrap_or(32),
+        )));
     }
     let mut used_ideal_cache = false;
     let mut tree = match load_virtual(path).await {
@@ -198,7 +208,10 @@ pub async fn build_ideal_tree_with_options(
             });
         }
         let results: Vec<(EdgeId, Result<Map<String, Value>, String>)> =
-            stream::iter(jobs).buffer_unordered(15).collect().await;
+            stream::iter(jobs)
+                .buffer_unordered(meta_concurrency)
+                .collect()
+                .await;
         libnthpacote::timing::trace(format_args!(
             "wave_fetched ms={}",
             wave_started.elapsed().as_millis()
@@ -323,7 +336,48 @@ fn ideal_cache_key(
             *hash = hash.wrapping_mul(0x100000001b3);
         }
     }
-    feed(&mut hash, b"v1\0");
+    // Key format version, nth version, platform, and every option that can
+    // change resolution. Bump the format version when the tree shape changes.
+    feed(&mut hash, b"v2\0");
+    feed(
+        &mut hash,
+        opts.nth_version.as_deref().unwrap_or("unknown").as_bytes(),
+    );
+    feed(&mut hash, b"\0");
+    feed(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    feed(&mut hash, b"\0");
+    feed(&mut hash, std::env::consts::OS.as_bytes());
+    feed(&mut hash, b"\0");
+    feed(&mut hash, std::env::consts::ARCH.as_bytes());
+    feed(&mut hash, b"\0");
+    feed(&mut hash, std::env::consts::FAMILY.as_bytes());
+    feed(&mut hash, b"\0");
+    feed(&mut hash, &[cfg!(target_env = "gnu") as u8]);
+    let platform = PlatformEnv::default();
+    let os_name = platform.os.unwrap_or_else(libnthinstallchecks::os);
+    let cpu_name = platform.cpu.unwrap_or_else(libnthinstallchecks::cpu);
+    let libc_name = platform
+        .libc
+        .or_else(|| libnthinstallchecks::libc(&os_name));
+    for value in [Some(os_name), Some(cpu_name), libc_name] {
+        feed(&mut hash, value.as_deref().unwrap_or("").as_bytes());
+        feed(&mut hash, b"\0");
+    }
+    feed(
+        &mut hash,
+        opts.before.as_deref().unwrap_or("").as_bytes(),
+    );
+    feed(&mut hash, b"\0");
+    feed(&mut hash, opts.default_tag.as_bytes());
+    feed(&mut hash, b"\0");
+    let mut flags = opts.resolution_config.clone();
+    flags.sort();
+    for (key, value) in &flags {
+        feed(&mut hash, key.as_bytes());
+        feed(&mut hash, b"=");
+        feed(&mut hash, value.as_bytes());
+        feed(&mut hash, b"\0");
+    }
     feed(&mut hash, &manifest);
     feed(&mut hash, b"\0add\0");
     for raw in &options.add {
@@ -358,11 +412,18 @@ fn ideal_cache_path(path: &Path, opts: &PacoteOpts, options: &IdealTreeOptions) 
     Some(opts.cache.join(IDEAL_CACHE_DIR).join(format!("{key}.json")))
 }
 
+fn ideal_cache_disabled() -> bool {
+    std::env::var_os("NTH_NO_TREE_CACHE").is_some_and(|value| value == "1")
+}
+
 fn load_cached_ideal(
     path: &Path,
     opts: &PacoteOpts,
     options: &IdealTreeOptions,
 ) -> Option<Vec<u8>> {
+    if ideal_cache_disabled() {
+        return None;
+    }
     let file = ideal_cache_path(path, opts, options)?;
     let metadata = std::fs::metadata(&file).ok()?;
     let modified = metadata.modified().ok()?;
@@ -381,6 +442,9 @@ fn save_cached_ideal(
     options: &IdealTreeOptions,
     tree: &Tree,
 ) {
+    if ideal_cache_disabled() {
+        return;
+    }
     let Some(file) = ideal_cache_path(path, opts, options) else {
         return;
     };
@@ -853,4 +917,155 @@ fn normalize_manifest(mut manifest: Map<String, Value>) -> Map<String, Value> {
         manifest.insert("_integrity".into(), Value::String(integrity));
     }
     manifest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(dir: &Path, deps: &str) {
+        std::fs::write(
+            dir.join("package.json"),
+            format!("{{\"name\":\"p\",\"version\":\"1.0.0\",\"dependencies\":{deps}}}"),
+        )
+        .unwrap();
+    }
+
+    fn opts(cache: &Path) -> PacoteOpts {
+        let mut opts = PacoteOpts::default();
+        opts.cache = cache.to_path_buf();
+        opts.nth_version = Some("nth-test".to_string());
+        opts
+    }
+
+    #[test]
+    fn cache_key_changes_with_manifest_registry_flags_version_and_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path(), r#"{"left-pad":"^1.3.0"}"#);
+        let cache = tempfile::tempdir().unwrap();
+        let base_opts = opts(cache.path());
+        let base = ideal_cache_key(dir.path(), &base_opts, &IdealTreeOptions::default()).unwrap();
+
+        // Changed package.json dependency version.
+        project(dir.path(), r#"{"left-pad":"^1.2.0"}"#);
+        let changed =
+            ideal_cache_key(dir.path(), &base_opts, &IdealTreeOptions::default()).unwrap();
+        assert_ne!(base, changed);
+        project(dir.path(), r#"{"left-pad":"^1.3.0"}"#);
+
+        // Changed registry.
+        let mut registry_opts = opts(cache.path());
+        registry_opts.registry = Some("https://example.invalid".to_string());
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &registry_opts, &IdealTreeOptions::default()).unwrap()
+        );
+
+        // Changed resolution-affecting flag.
+        let mut flag_opts = opts(cache.path());
+        flag_opts.resolution_config = vec![("omit".to_string(), "dev".to_string())];
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &flag_opts, &IdealTreeOptions::default()).unwrap()
+        );
+        // Flag order must not change the key.
+        let mut reordered = opts(cache.path());
+        reordered.resolution_config = vec![
+            ("tag".to_string(), "next".to_string()),
+            ("omit".to_string(), "dev".to_string()),
+        ];
+        let mut sorted = opts(cache.path());
+        sorted.resolution_config = vec![
+            ("omit".to_string(), "dev".to_string()),
+            ("tag".to_string(), "next".to_string()),
+        ];
+        assert_eq!(
+            ideal_cache_key(dir.path(), &reordered, &IdealTreeOptions::default()).unwrap(),
+            ideal_cache_key(dir.path(), &sorted, &IdealTreeOptions::default()).unwrap()
+        );
+
+        // Changed nth version.
+        let mut version_opts = opts(cache.path());
+        version_opts.nth_version = Some("nth-other".to_string());
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &version_opts, &IdealTreeOptions::default()).unwrap()
+        );
+
+        // Changed default tag / before.
+        let mut tag_opts = opts(cache.path());
+        tag_opts.default_tag = "next".to_string();
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &tag_opts, &IdealTreeOptions::default()).unwrap()
+        );
+        let mut before_opts = opts(cache.path());
+        before_opts.before = Some("2020-01-01T00:00:00.000Z".to_string());
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &before_opts, &IdealTreeOptions::default()).unwrap()
+        );
+
+        // Add/rm/save type are part of the key.
+        let add_opts = IdealTreeOptions {
+            add: vec!["left-pad@1.3.0".to_string()],
+            ..Default::default()
+        };
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &base_opts, &add_opts).unwrap()
+        );
+        let dev_opts = IdealTreeOptions {
+            save_type: SaveType::Dev,
+            ..Default::default()
+        };
+        assert_ne!(
+            base,
+            ideal_cache_key(dir.path(), &base_opts, &dev_opts).unwrap()
+        );
+    }
+
+    #[test]
+    fn changed_manifest_registry_or_flag_misses_and_switch_disables_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path(), r#"{"left-pad":"^1.3.0"}"#);
+        let cache = tempfile::tempdir().unwrap();
+        let base_opts = opts(cache.path());
+        let options = IdealTreeOptions::default();
+        let file = ideal_cache_path(dir.path(), &base_opts, &options).unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"{\"packages\":{}}").unwrap();
+
+        assert!(load_cached_ideal(dir.path(), &base_opts, &options).is_some());
+
+        // Changed package.json is a miss.
+        project(dir.path(), r#"{"left-pad":"^1.2.0"}"#);
+        assert!(load_cached_ideal(dir.path(), &base_opts, &options).is_none());
+        project(dir.path(), r#"{"left-pad":"^1.3.0"}"#);
+
+        // Changed registry is a miss.
+        let mut registry_opts = opts(cache.path());
+        registry_opts.registry = Some("https://example.invalid".to_string());
+        assert!(load_cached_ideal(dir.path(), &registry_opts, &options).is_none());
+
+        // Changed resolution flag is a miss.
+        let mut flag_opts = opts(cache.path());
+        flag_opts.resolution_config = vec![("omit".to_string(), "dev".to_string())];
+        assert!(load_cached_ideal(dir.path(), &flag_opts, &options).is_none());
+
+        // Off switch skips both load and save.
+        std::env::set_var("NTH_NO_TREE_CACHE", "1");
+        let disabled_load = load_cached_ideal(dir.path(), &base_opts, &options);
+        let tree = Tree::new(dir.path(), Map::new());
+        let save_opts = opts(cache.path());
+        let new_dir = tempfile::tempdir().unwrap();
+        project(new_dir.path(), r#"{"left-pad":"^1.4.0"}"#);
+        let new_file = ideal_cache_path(new_dir.path(), &save_opts, &options).unwrap();
+        save_cached_ideal(new_dir.path(), &save_opts, &options, &tree);
+        let saved_exists = new_file.exists();
+        std::env::remove_var("NTH_NO_TREE_CACHE");
+        assert!(disabled_load.is_none(), "switch must skip loading");
+        assert!(!saved_exists, "switch must skip saving");
+        assert!(load_cached_ideal(dir.path(), &base_opts, &options).is_some());
+    }
 }

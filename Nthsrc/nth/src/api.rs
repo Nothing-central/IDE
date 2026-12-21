@@ -50,6 +50,7 @@ impl Nth {
                 cache: dir.join(".nth-cache"),
                 registry: Some("https://registry.npmjs.org/".to_string()),
                 prefer_online: true,
+                nth_version: Some(crate::nth_version_string()),
                 ..PacoteOpts::default()
             },
             dir,

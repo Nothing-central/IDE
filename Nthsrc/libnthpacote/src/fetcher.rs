@@ -79,6 +79,15 @@ pub struct Opts {
     pub npm_bin: Option<String>,
     pub npm_install_cmd: Option<Vec<String>>,
     pub npm_cli_config: Option<Vec<String>>,
+    /// Version string of the installing nth binary, part of the ideal-tree
+    /// cache key.
+    pub nth_version: Option<String>,
+    /// Resolution-affecting npm config values (`tag`, `omit`, `os`, ...),
+    /// sorted by key, part of the ideal-tree cache key.
+    pub resolution_config: Vec<(String, String)>,
+    /// Force writable copies instead of read-only hardlinks for script-less
+    /// packages (root install scripts, patch-package, `NTH_STORE_COPY=1`).
+    pub store_copy: bool,
 }
 
 impl Default for Opts {
@@ -128,6 +137,9 @@ impl Default for Opts {
             npm_bin: None,
             npm_install_cmd: None,
             npm_cli_config: None,
+            nth_version: None,
+            resolution_config: Vec::new(),
+            store_copy: false,
         }
     }
 }
@@ -505,9 +517,10 @@ impl Fetcher {
                 }
             }
             if ready {
+                let force_copy = self.opts.store_copy;
                 let extract_started = crate::timing::start();
                 let result = tokio::task::spawn_blocking(move || {
-                    crate::store::place_from_store(&entry, &dest_path)
+                    crate::store::place_from_store_opt(&entry, &dest_path, force_copy)
                 })
                 .await
                 .map_err(|e| PacoteError::Package(e.to_string()))?;
@@ -531,6 +544,7 @@ impl Fetcher {
             .or_else(|| tarball.integrity.clone())
             .map(|integrity| crate::store::key(&integrity, &params));
         let cache = self.opts.cache.clone();
+        let force_copy = self.opts.store_copy;
 
         // Untarring is CPU-bound (gzip + file writes). Run it on the blocking
         // pool so concurrent extracts really use more than one core.
@@ -539,7 +553,7 @@ impl Fetcher {
                 // Populate the store atomically after sha512 verification,
                 // then place files into the destination.
                 if let Ok(entry) = crate::store::populate(&data, &cache, key, &params) {
-                    crate::store::place_from_store(&entry, &dest)?;
+                    crate::store::place_from_store_opt(&entry, &dest, force_copy)?;
                     if read_unpacked {
                         finish_unpacked(&dest, full_read_json);
                     }

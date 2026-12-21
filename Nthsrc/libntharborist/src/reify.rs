@@ -121,17 +121,26 @@ pub async fn reify(
     mut pacote_options: PacoteOpts,
     options: ReifyOptions,
 ) -> Result<ReifyResult, ReifyError> {
-    if pacote_options.prefetcher.is_none() {
+    if pacote_options.prefetcher.is_none() && !options.package_lock_only && !options.dry_run {
         pacote_options.prefetcher = Some(std::sync::Arc::new(
             libnthpacote::prefetch::Prefetcher::new(32),
         ));
     }
     let root_input = path.as_ref().to_path_buf();
+    if !pacote_options.store_copy {
+        pacote_options.store_copy = store_copy_requested(&root_input);
+    }
+    let install_marker = root_input
+        .join("node_modules")
+        .join(".nth-install-in-progress");
     if !options.dry_run && !options.package_lock_only {
         fs::create_dir_all(&root_input).map_err(|error| io_error(&root_input, error))?;
         let modules = root_input.join("node_modules");
-        if fs::symlink_metadata(&modules)
-            .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+        // A marker left by a killed install means node_modules can contain
+        // half-placed packages. Do not trust it: rebuild from an empty tree.
+        if install_marker.exists()
+            || fs::symlink_metadata(&modules)
+                .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
         {
             remove_path(&modules).map_err(|error| io_error(&modules, error))?;
         }
@@ -275,6 +284,11 @@ pub async fn reify(
         });
     }
 
+    // Mark node_modules as under mutation until placement, scripts and the
+    // lockfile are done. Removed only on a successful finish.
+    fs::write(&install_marker, b"install in progress\n")
+        .map_err(|error| io_error(&install_marker, error))?;
+
     for (remove, _) in &removals {
         remove_path(remove).map_err(|error| io_error(remove, error))?;
     }
@@ -311,8 +325,9 @@ pub async fn reify(
             libnthpacote::timing::trace(format_args!("batch_place_start n={}", items.len()));
             let place_started = libnthpacote::timing::start();
             let error_path = root.clone();
+            let force_copy = pacote_options.store_copy;
             let result = tokio::task::spawn_blocking(move || {
-                libnthpacote::store::place_many(&items)
+                libnthpacote::store::place_many(&items, force_copy)
             })
             .await
             .map_err(|error| ReifyError::Io {
@@ -399,6 +414,26 @@ pub async fn reify(
     }
 
     write_lockfile(&ideal)?;
+    fs::remove_file(&install_marker).map_err(|error| io_error(&install_marker, error))?;
+
+    if std::env::var_os("NTH_PREFETCH_AUDIT").is_some_and(|value| value == "1") {
+        if let Some(prefetcher) = &pacote_options.prefetcher {
+            let mut used = std::collections::HashSet::new();
+            for id in &ideal_nodes {
+                let node = ideal.node(*id);
+                if !node.removed && !node.inert {
+                    if let Some(integrity) = &node.integrity {
+                        used.insert(integrity.clone());
+                    }
+                }
+            }
+            let audit = prefetcher.audit(&used).await;
+            eprintln!(
+                "=== PREFETCH_AUDIT scheduled={} completed={} discarded={} wasted_bytes={} ===",
+                audit.scheduled, audit.completed, audit.discarded, audit.wasted_bytes
+            );
+        }
+    }
 
     Ok(ReifyResult {
         tree: ideal,
@@ -407,6 +442,44 @@ pub async fn reify(
         changed: changed_only,
         diff,
     })
+}
+
+/// Writable copies are used for script-less packages when the project runs
+/// its own install scripts or uses patch-package, because those workflows
+/// edit files in `node_modules`. `NTH_STORE_COPY=1` forces copies too.
+fn store_copy_requested(root: &Path) -> bool {
+    if std::env::var_os("NTH_STORE_COPY").is_some_and(|value| value == "1") {
+        return true;
+    }
+    let Ok(text) = fs::read_to_string(root.join("package.json")) else {
+        return false;
+    };
+    let Ok(pkg) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    let scripts = pkg.get("scripts").and_then(Value::as_object);
+    if let Some(scripts) = scripts {
+        if ["preinstall", "install", "postinstall"]
+            .iter()
+            .any(|event| scripts.get(*event).is_some_and(Value::is_string))
+        {
+            return true;
+        }
+    }
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+    ] {
+        if pkg
+            .get(section)
+            .and_then(Value::as_object)
+            .is_some_and(|deps| deps.contains_key("patch-package"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn node_depth(location: &str) -> usize {
