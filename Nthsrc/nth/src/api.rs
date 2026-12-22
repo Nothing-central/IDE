@@ -13,7 +13,8 @@
 //! the surface yet; the CLI reports them as `ENOTPORTED`.
 
 use libntharborist::{
-    reify, DiffAction, ReifyOptions, ReifyResult, SaveSpecOptions, DEFAULT_LOCKFILE_VERSION,
+    reify, DiffAction, ReifyOptions, ReifyResult, SaveSpecOptions, SaveType,
+    DEFAULT_LOCKFILE_VERSION,
 };
 use libnthnpkgarg::{npa, SpecType};
 use libnthpackagejson::PackageJson;
@@ -112,6 +113,7 @@ impl Nth {
                 prefix: request.save_prefix.clone(),
                 exact: request.save_exact,
             }),
+            save_type: request.save_type,
         };
 
         let result = reify(&where_, pacote, options)
@@ -175,6 +177,7 @@ impl Nth {
             add: Vec::new(),
             remove: request.names.clone(),
             save_spec: None,
+            save_type: SaveType::Infer,
         };
 
         let result = reify(&where_, pacote, options)
@@ -219,6 +222,9 @@ pub struct InstallRequest {
     pub save_exact: bool,
     /// `save-prefix` — range prefix for saved versions.
     pub save_prefix: String,
+    /// Target dependency section (`dependencies`, `devDependencies`, etc.);
+    /// `SaveType::Infer` preserves npm's inference fallback.
+    pub save_type: SaveType,
     /// `dry-run` — compute the diff, write nothing.
     pub dry_run: bool,
     /// `package-lock-only` — write the lockfile, not `node_modules`.
@@ -242,6 +248,7 @@ impl Default for InstallRequest {
             save: true,
             save_exact: false,
             save_prefix: "^".to_string(),
+            save_type: SaveType::Infer,
             dry_run: false,
             package_lock_only: false,
             ignore_scripts: false,
@@ -446,34 +453,49 @@ fn save_deps(where_: &Path, result: &ReifyResult, names: &[String]) -> Result<()
 
     let root = result.tree.node(result.tree.root);
     for name in names {
-        let dep_type = [
+        // Sync every dependency section (and peerDependenciesMeta) from the
+        // ideal root manifest so moves delete the old section and coexisting
+        // entries (e.g. peer + dev) are both preserved.
+        for dep_type in [
             "devDependencies",
             "optionalDependencies",
             "peerDependencies",
             "dependencies",
-        ]
-        .into_iter()
-        .find(|key| {
-            root.package
-                .get(*key)
+        ] {
+            let spec = root
+                .package
+                .get(dep_type)
                 .and_then(Value::as_object)
-                .is_some_and(|deps| deps.contains_key(name))
-        });
-        let Some(dep_type) = dep_type else { continue };
-        let Some(spec) = root
+                .and_then(|deps| deps.get(name))
+                .and_then(Value::as_str);
+            if let Some(spec) = spec {
+                let entry = content
+                    .entry(dep_type.to_string())
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(deps) = entry.as_object_mut() {
+                    deps.insert(name.clone(), Value::String(spec.to_string()));
+                }
+            } else if let Some(deps) = content.get_mut(dep_type).and_then(Value::as_object_mut) {
+                deps.remove(name);
+            }
+        }
+        if let Some(meta_entry) = root
             .package
-            .get(dep_type)
+            .get("peerDependenciesMeta")
             .and_then(Value::as_object)
-            .and_then(|deps| deps.get(name))
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        let entry = content
-            .entry(dep_type.to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Some(deps) = entry.as_object_mut() {
-            deps.insert(name.clone(), Value::String(spec.to_string()));
+            .and_then(|meta| meta.get(name))
+        {
+            let entry = content
+                .entry("peerDependenciesMeta".to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Some(meta) = entry.as_object_mut() {
+                meta.insert(name.clone(), meta_entry.clone());
+            }
+        } else if let Some(meta) = content
+            .get_mut("peerDependenciesMeta")
+            .and_then(Value::as_object_mut)
+        {
+            meta.remove(name);
         }
     }
     package.update(&content)?;

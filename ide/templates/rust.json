@@ -1,0 +1,31 @@
+{
+  "id": "rust",
+  "category": "Rust",
+  "category_order": 100,
+  "order": 10,
+  "name": "Rust Project",
+  "description": "New Rust binary or library created with cargo new.",
+  "icon": "rust",
+  "default_project_name": "my-rust-app",
+  "questions": [
+    {
+      "id": "crate_type",
+      "prompt": "Crate type",
+      "type": "choice",
+      "default": "bin",
+      "options": [
+        { "label": "Binary", "value": "bin", "args": ["--bin"] },
+        { "label": "Library", "value": "lib", "args": ["--lib"] }
+      ]
+    }
+  ],
+  "command": {
+    "program": "cargo",
+    "args": ["new", "{projectName}", "--vcs", "none", "{q:crate_type}"]
+  },
+  "install": false,
+  "run_configs": [
+    { "name": "run", "program": "cargo", "args": ["run"] },
+    { "name": "build", "program": "cargo", "args": ["build"], "build": true }
+  ]
+}

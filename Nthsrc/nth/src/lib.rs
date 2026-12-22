@@ -19,3 +19,4 @@ pub mod utils;
 pub use api::{
     ApiError, Change, ChangeAction, InstallReport, InstallRequest, Nth, UninstallRequest,
 };
+pub use libntharborist::SaveType;

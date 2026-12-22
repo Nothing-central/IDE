@@ -23,3 +23,7 @@ cargo build --manifest-path nothing-pm-main/nothing-pm-main/Cargo.toml --release
 ```
 
 See `tools/python/README.md` for the recommended Python package manager.
+
+See `ide/NTH_INTEGRATION.md` for how the `nth` package manager is embedded in
+the IDE and what is working and not. See `ide/TEST_REPORT.md` for the Next.js,
+ESLint, and preview test results.

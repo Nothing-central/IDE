@@ -1,0 +1,35 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Install native build libraries
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Check IDE formatting
+        run: cargo fmt --manifest-path ide/Cargo.toml -- --check
+      - name: Compile IDE
+        run: cargo check --manifest-path ide/Cargo.toml
+      - name: Compile nth
+        run: cargo check --locked --manifest-path Nthsrc/Cargo.toml
+      - name: Test nth
+        run: cargo test --locked --manifest-path Nthsrc/Cargo.toml --workspace
+
+  nth-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test nth Windows shims, long paths, and _npx cache
+        run: cargo test --locked --manifest-path Nthsrc/Cargo.toml -p libntharborist -p nth

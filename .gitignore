@@ -5,11 +5,14 @@
 node_modules/
 .next/
 
-# Keep only the Rust port and the IDE in this repository.
+# Keep only the Rust port, the IDE and CI in this repository.
 /cli-latest/
 /nothing-pm-main/
 /tools/
 /.freebuff/
-/.github/
 /ide/target/
 /Nthsrc/target/
+
+.work/
+/vscode/
+/ide/assets/material-icons/.tmp/

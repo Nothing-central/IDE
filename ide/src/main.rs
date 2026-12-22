@@ -1,5 +1,13 @@
 mod app;
+mod icons;
+mod lint;
+mod node;
+mod nth_embed;
+mod process;
+mod scaffold;
 mod settings;
+mod templates;
+mod terminal;
 mod theme;
 mod ui;
 

@@ -1,0 +1,150 @@
+=== nth benchmark ===
+Date:      2026-12-19T13:04:20+09:00
+Packages:  is-odd
+Runs:      1 (+ 0 discarded warmup round(s))
+Timeout:   900s per command
+Scripts:   default (no --ignore-scripts passed for any tool)
+  Note on script defaults: npm/nth run lifecycle scripts by default;
+  bun only runs trustedDependencies scripts by default; pnpm v10+ restricts build scripts.
+Tools:
+  nth:  /home/Moonbug/dev/NothingSuite/IDE/Nthsrc/target/release/nth (12.2.3)
+  npm:  /run/user/1000/fnm_multishells/525912_1797650894027/bin/npm (10.9.8)
+  pnpm: SKIPPED (not installed)
+  bun:  /home/Moonbug/.bun/bin/bun (1.4.3)
+Skipped tools: pnpm
+Results file:  /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/smoke_is_odd.txt
+
+=== Cache isolation sanity check (fake HOME) ===
+nth config get cache: /tmp/tmp.sjwAy7OaO5/home/.npm
+npm config get cache: /tmp/tmp.sjwAy7OaO5/home/.npm
+WARNING: nth and npm report the SAME cache path!
+
+=== Measured runs (interleaved) ===
+  run #1 nth COLD: 1.751031s exit=0 nm_entries=2 lockfile=yes(package-lock.json) status=OK
+  run #1 npm COLD: 3.644223s exit=0 nm_entries=3 lockfile=yes(package-lock.json) status=OK
+  run #1 bun COLD: 0.397535s exit=0 nm_entries=2 lockfile=yes(bun.lock) status=OK
+  run #1 nth WARM: 0.139094s exit=0 nm_entries=2 lockfile=yes(package-lock.json) status=OK
+  run #1 npm WARM: 1.920524s exit=0 nm_entries=3 lockfile=yes(package-lock.json) status=OK
+  run #1 bun WARM: 0.106298s exit=0 nm_entries=2 lockfile=yes(bun.lock) status=OK
+  run #1 nth LOCKED: 0.131282s exit=0 nm_entries=2 lockfile=yes(package-lock.json) status=OK
+  run #1 npm LOCKED: 1.916866s exit=0 nm_entries=3 lockfile=yes(package-lock.json) status=OK
+  run #1 bun LOCKED: 0.096450s exit=0 nm_entries=2 lockfile=yes(bun.lock) status=OK
+
+=== Where each tool populated fake $HOME (run #1 COLD) ===
+nth:
+  $HOME/.cache
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+  $HOME/.npm
+  $HOME/.npm/CACHEDIR.TAG
+  $HOME/.npm/content-v2
+  $HOME/.npm/content-v2/sha512
+  $HOME/.npm/index-v5
+  $HOME/.npm/index-v5/0c
+  $HOME/.npm/index-v5/23
+  $HOME/.npm/index-v5/34
+  $HOME/.npm/index-v5/39
+  $HOME/.npm/index-v5/86
+  $HOME/.npm/index-v5/ed
+  $HOME/.npm/_logs
+  $HOME/.npm/tmp
+npm:
+  $HOME/.cache
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+  $HOME/.npm
+  $HOME/.npm/_cacache
+  $HOME/.npm/_cacache/content-v2
+  $HOME/.npm/_cacache/index-v5
+  $HOME/.npm/_cacache/tmp
+  $HOME/.npm/_logs
+  $HOME/.npm/_logs/2026-12-19T04_04_24_385Z-debug-0.log
+  $HOME/.npm/_update-notifier-last-checked
+bun:
+  $HOME/.cache
+  $HOME/.cache/.bun
+  $HOME/.cache/.bun/install
+  $HOME/.config
+  $HOME/.local
+  $HOME/.local/share
+  $HOME/.local/state
+
+=== nth NTH_TIMING=1 breakdown (run #1) ===
+--- nth COLD (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           1.186s
+download (sum)             0.709s
+extract (sum)              0.004s
+link                       0.000s
+scripts                    0.000s
+SUM of phases              1.899s
+total wall clock           1.613s
+----------------------------
+registry requests          2
+tarballs downloaded        2
+total bytes downloaded     6248 (0.01 MiB)
+peak in-flight downloads   2
+--- nth WARM (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.004s
+download (sum)             0.001s
+extract (sum)              0.003s
+link                       0.000s
+scripts                    0.000s
+SUM of phases              0.008s
+total wall clock           0.008s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+--- nth LOCKED (run #1) ---
+=== NTH_TIMING breakdown ===
+phase                        time
+resolve/metadata           0.001s
+download (sum)             0.000s
+extract (sum)              0.003s
+link                       0.000s
+scripts                    0.000s
+SUM of phases              0.005s
+total wall clock           0.007s
+----------------------------
+registry requests          0
+tarballs downloaded        0
+total bytes downloaded     0 (0.00 MiB)
+peak in-flight downloads   0
+
+=== Raw per-run results ===
+tool	mode	run	secs	exit_code	nm_entries	lockfile	valid
+nth	COLD	1	1.751031	0	2	yes(package-lock.json)	OK
+npm	COLD	1	3.644223	0	3	yes(package-lock.json)	OK
+bun	COLD	1	0.397535	0	2	yes(bun.lock)	OK
+nth	WARM	1	0.139094	0	2	yes(package-lock.json)	OK
+npm	WARM	1	1.920524	0	3	yes(package-lock.json)	OK
+bun	WARM	1	0.106298	0	2	yes(bun.lock)	OK
+nth	LOCKED	1	0.131282	0	2	yes(package-lock.json)	OK
+npm	LOCKED	1	1.916866	0	3	yes(package-lock.json)	OK
+bun	LOCKED	1	0.096450	0	2	yes(bun.lock)	OK
+
+=== Summary table (median / min / max in seconds) ===
+tool     mode      median(s)     min(s)     max(s)   valid   nm_entries
+----------------------------------------------------------------------
+nth      COLD       1.751031   1.751031   1.751031     1/1            2
+npm      COLD       3.644223   3.644223   3.644223     1/1            3
+bun      COLD       0.397535   0.397535   0.397535     1/1            2
+nth      WARM       0.139094   0.139094   0.139094     1/1            2
+npm      WARM       1.920524   1.920524   1.920524     1/1            3
+bun      WARM       0.106298   0.106298   0.106298     1/1            2
+nth      LOCKED     0.131282   0.131282   0.131282     1/1            2
+npm      LOCKED     1.916866   1.916866   1.916866     1/1            3
+bun      LOCKED     0.096450   0.096450   0.096450     1/1            2
+
+INVALID runs: none
+
+Done. Saved to /home/Moonbug/dev/NothingSuite/IDE/scripts/bench/results/smoke_is_odd.txt

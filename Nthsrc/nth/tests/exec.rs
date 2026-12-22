@@ -45,6 +45,32 @@ fn write_script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[cfg(windows)]
+fn write_cmd(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("@echo off\r\n{body}\r\n")).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn ntx_runs_a_local_cmd_bin_and_passes_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    write_project(dir.path());
+    write_cmd(
+        &dir.path().join("node_modules/.bin/hello.cmd"),
+        "echo hello %*",
+    );
+
+    let output = run({
+        let mut command = ntx();
+        command.args(["hello", "a", "b"]);
+        command
+    }, dir.path());
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "hello a b");
+}
+
 #[cfg(unix)]
 #[test]
 fn ntx_runs_a_local_bin_and_passes_arguments() {
@@ -208,4 +234,94 @@ fn ntx_no_install_fails_for_a_missing_binary() {
         "stderr: {}",
         stderr(&output)
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn ntx_installs_into_npx_cache_and_runs_generated_cmd_and_ps1_shims() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    write_project(&project);
+
+    let pkg = dir.path().join("local-cli-pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"local-cli-pkg","version":"1.0.0","bin":{"pkg-cli":"cli.cmd"}}"#,
+    )
+    .unwrap();
+    write_cmd(&pkg.join("cli.cmd"), "echo from-installed-package %*");
+    let spec = format!("file:{}", pkg.display());
+
+    let output = run({
+        let mut command = ntx();
+        command.args(["--yes", "-p", &spec, "pkg-cli", "one", "two"]);
+        command
+    }, &project);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output).trim(),
+        "from-installed-package one two"
+    );
+
+    let npx = project.join("cache").join("_npx");
+    assert_eq!(
+        npx.parent(),
+        Some(project.join("cache").as_path()),
+        "npx cache must sit under the npm cache dir"
+    );
+    let entries: Vec<PathBuf> = std::fs::read_dir(&npx)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1, "expected one _npx cache entry: {entries:?}");
+    let cache_dir = &entries[0];
+    assert!(cache_dir.join("package.json").is_file());
+    assert!(cache_dir
+        .join("node_modules/local-cli-pkg/cli.cmd")
+        .is_file());
+
+    let bin_dir = cache_dir.join("node_modules").join(".bin");
+    let shell_shim = bin_dir.join("pkg-cli");
+    let cmd_shim = bin_dir.join("pkg-cli.cmd");
+    let ps1_shim = bin_dir.join("pkg-cli.ps1");
+    assert!(shell_shim.is_file() && cmd_shim.is_file() && ps1_shim.is_file());
+    assert!(!std::fs::symlink_metadata(&shell_shim)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(
+        std::fs::read_to_string(&cmd_shim)
+            .unwrap()
+            .contains("local-cli-pkg\\cli.cmd"),
+        "cmd shim: {}",
+        std::fs::read_to_string(&cmd_shim).unwrap()
+    );
+
+    let ps_output = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&ps1_shim)
+        .args(["three", "four"])
+        .output()
+        .unwrap();
+    assert!(
+        ps_output.status.success(),
+        "ps1 stderr: {}",
+        stderr(&ps_output)
+    );
+    assert_eq!(
+        stdout(&ps_output).trim(),
+        "from-installed-package three four"
+    );
+
+    // A second run replaces the existing shims instead of failing with EEXIST.
+    let output = run({
+        let mut command = ntx();
+        command.args(["--yes", "-p", &spec, "pkg-cli", "again"]);
+        command
+    }, &project);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "from-installed-package again");
 }

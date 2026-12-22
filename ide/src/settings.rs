@@ -1,6 +1,7 @@
 //! Persistent settings, stored as TOML in the platform config dir.
 //! Loading is a single small file read at startup. No watchers, no services.
 
+use crate::theme::ThemeMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -30,6 +31,7 @@ pub struct EditorSettings {
     pub tab_width: u8,
     pub line_numbers: bool,
     pub word_wrap: bool,
+    pub lint_on_save: bool,
 }
 
 impl Default for EditorSettings {
@@ -39,6 +41,7 @@ impl Default for EditorSettings {
             tab_width: 4,
             line_numbers: true,
             word_wrap: false,
+            lint_on_save: true,
         }
     }
 }
@@ -69,6 +72,7 @@ pub struct Settings {
     pub nth: NthSettings,
     pub editor: EditorSettings,
     pub layout: LayoutSettings,
+    pub theme: ThemeMode,
 }
 
 impl Settings {

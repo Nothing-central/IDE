@@ -1,0 +1,31 @@
+{
+  "id": "vitepress",
+  "category": "Web Service",
+  "category_order": 10,
+  "order": 20,
+  "name": "VitePress",
+  "description": "Static documentation site built with Vite and Vue. Files are written from this manifest, then nth installs dependencies.",
+  "icon": "vite",
+  "default_project_name": "my-docs",
+  "questions": [
+    {
+      "id": "title",
+      "prompt": "Site title",
+      "type": "text",
+      "default": "My VitePress Site"
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"{{projectNameSafe}}\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"docs:dev\": \"vitepress dev docs\",\n    \"docs:build\": \"vitepress build docs\",\n    \"docs:preview\": \"vitepress preview docs\"\n  },\n  \"devDependencies\": {\n    \"vitepress\": \"1.6.4\",\n    \"vue\": \"^3.5.0\"\n  }\n}\n",
+    "docs/.vitepress/config.mts": "import { defineConfig } from 'vitepress'\n\nexport default defineConfig({\n  title: '{{q:title}}',\n  description: 'Documentation powered by VitePress'\n})\n",
+    "docs/index.md": "# {{q:title}}\n\nWelcome to your VitePress site.\n\n[Get started](/guide/getting-started)\n",
+    "docs/guide/getting-started.md": "# Getting started\n\nEdit `docs/index.md` and `docs/.vitepress/config.mts` to customize this site.\n",
+    ".gitignore": "node_modules\n.vitepress/cache\n.vitepress/dist\n"
+  },
+  "install": true,
+  "run_configs": [
+    { "name": "docs:dev", "script": "docs:dev", "url": true },
+    { "name": "docs:build", "script": "docs:build", "build": true },
+    { "name": "docs:preview", "script": "docs:preview", "url": true }
+  ]
+}

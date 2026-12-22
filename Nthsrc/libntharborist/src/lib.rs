@@ -26,6 +26,7 @@ pub mod tree;
 
 pub use build_ideal_tree::{
     build_ideal_tree, build_ideal_tree_with_options, BuildIdealTreeError, IdealTreeOptions,
+    SaveType,
 };
 pub use can_place_dep::{can_place_dep, PlacementState};
 pub use edge::{EdgeData, EdgeError, EdgeId, EdgeType};

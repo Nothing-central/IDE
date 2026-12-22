@@ -1,0 +1,15 @@
+Material Icon Theme assets
+==========================
+
+The files in this directory (dist index `material-icons.json` and the SVG icons
+in `icons/`) come from PKief.material-icon-theme version 5.41.0, downloaded
+from Open VSX:
+
+  https://open-vsx.org/extension/PKief/material-icon-theme
+
+Copyright (c) Philipp Kief and contributors.
+Licensed under the MIT License. See `LICENSE` in this directory.
+
+Only the runtime assets needed by the IDE are vendored here. Screenshots,
+localization files, the logo and the extension manifest are not included.
+The index and SVGs are used unchanged.

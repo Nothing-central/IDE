@@ -49,6 +49,7 @@ pub async fn tarball_data(fetcher: &Fetcher) -> Result<Vec<u8>> {
         timeout: Some(fetcher.opts.timeout),
         ..fetcher.opts.fetch.clone()
     };
+    let _guard = crate::timing::DownloadGuard::enter();
     let res = reg_fetch(&url, &opts).await?;
     if res.status >= 400 {
         return Err(PacoteError::Http {
@@ -56,6 +57,7 @@ pub async fn tarball_data(fetcher: &Fetcher) -> Result<Vec<u8>> {
             message: format!("{} from {url}", res.status),
         });
     }
+    crate::timing::record_tarball_download(res.body.len() as u64);
     Ok(res.body)
 }
 
