@@ -39,4 +39,4 @@ resolver = "2"
 # At opt-level 3 LLVM spends many minutes optimizing it. A lower level lets
 # the release build finish in reasonable time.
 [profile.release.package.libnthconfig]
-opt-level = 0
+opt-level = 1

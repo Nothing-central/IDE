@@ -5,8 +5,10 @@ pub mod dir;
 pub mod fetcher;
 pub mod file;
 pub mod git;
+pub mod prefetch;
 pub mod registry;
 pub mod remote;
+pub mod store;
 pub mod timing;
 
 use fetcher::{Fetcher, Manifest, Opts};
@@ -131,6 +133,56 @@ pub async fn tarball_file(spec: &str, dest: &Path, opts: Opts) -> Result<()> {
 
 pub async fn extract(spec: &str, dest: &Path, opts: Opts) -> Result<()> {
     get(spec, opts)?.extract(dest).await
+}
+
+/// Speculatively resolve a registry manifest in the background, throttled by
+/// `opts.warm_limit`. Used to pipeline metadata fetches across resolve waves
+/// without changing placement order.
+pub fn warm_manifest(spec: String, opts: Opts) {
+    tokio::spawn(async move {
+        let limit = opts.warm_limit.clone();
+        let _permit = match limit {
+            Some(sem) => match sem.acquire_owned().await {
+                Ok(permit) => Some(permit),
+                Err(_) => return,
+            },
+            None => return,
+        };
+        let Ok(mut fetcher) = get(&spec, opts.clone()) else {
+            return;
+        };
+        if fetcher.kind != fetcher::Kind::Registry {
+            return;
+        }
+        let Ok(manifest) = registry::manifest(&mut fetcher).await else {
+            return;
+        };
+        if let Some(prefetcher) = &opts.prefetcher {
+            if libnthinstallchecks::check_platform(
+                &manifest,
+                false,
+                &libnthinstallchecks::PlatformEnv::default(),
+            )
+            .is_err()
+            {
+                return;
+            }
+            let Some(resolved) = manifest.get("_resolved").and_then(Value::as_str) else {
+                return;
+            };
+            let Some(integrity) = manifest.get("_integrity").and_then(Value::as_str) else {
+                return;
+            };
+            if resolved.starts_with("https://") || resolved.starts_with("http://") {
+                prefetcher.schedule(
+                    &opts,
+                    spec,
+                    resolved.to_string(),
+                    integrity.to_string(),
+                );
+            }
+        }
+    });
 }
 
 #[cfg(test)]

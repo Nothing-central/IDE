@@ -158,11 +158,11 @@ fn pick_manifest_inner(
 ) -> Result<Option<Manifest>, PickError> {
     let name = packument.get("name").and_then(Value::as_str).unwrap_or("");
     let ver_times = packument.get("time");
+    let empty = Map::new();
     let versions = packument
         .get("versions")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty);
 
     if opts.avoid_strict {
         let mut loose_opts = opts.clone();
@@ -216,17 +216,15 @@ fn pick_manifest_inner(
             .get("stagedVersions")
             .and_then(|s| s.get("versions"))
             .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or(&empty)
     } else {
-        Map::new()
+        &empty
     };
     let restricted = packument
         .get("policyRestrictions")
         .and_then(|p| p.get("versions"))
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty);
 
     let time = opts
         .before
@@ -240,8 +238,7 @@ fn pick_manifest_inner(
     let dist_tags = packument
         .get("dist-tags")
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty);
 
     if !matches!(
         spec_type,
@@ -253,7 +250,7 @@ fn pick_manifest_inner(
             name: Some(name.to_string()),
             wanted: wanted.map(str::to_string),
             versions: versions.keys().cloned().collect(),
-            dist_tags: Some(Value::Object(dist_tags)),
+            dist_tags: Some(Value::Object(dist_tags.clone())),
             default_tag: opts.default_tag.clone(),
         });
     }
@@ -314,12 +311,12 @@ fn pick_manifest_inner(
         }
     }
 
-    let mut entries: Vec<(String, Manifest)> = Vec::new();
-    for source in [&versions, &staged, &restricted] {
+    let mut entries: Vec<(&str, &Manifest)> = Vec::new();
+    for source in [versions, staged, restricted] {
         for (version, value) in source {
             if is_before(ver_times, Some(version), time) {
                 if let Some(m) = value.as_object() {
-                    entries.push((version.clone(), m.clone()));
+                    entries.push((version.as_str(), m));
                 }
             }
         }
@@ -332,13 +329,13 @@ fn pick_manifest_inner(
             name: Some(name.to_string()),
             wanted: wanted.map(str::to_string),
             versions: versions.keys().cloned().collect(),
-            dist_tags: Some(Value::Object(dist_tags)),
+            dist_tags: Some(Value::Object(dist_tags.clone())),
             default_tag: opts.default_tag.clone(),
         });
     }
 
     entries.retain(|(version, _)| satisfies(version, range, loose()));
-    entries.sort_by(|(vera, mania), (verb, manib)| {
+    entries.sort_by(|&(vera, mania), &(verb, manib)| {
         let notavoida = !should_avoid(vera, opts.avoid.as_deref());
         let notavoidb = !should_avoid(verb, opts.avoid.as_deref());
         let notrestra = restricted.get(vera).is_none();
@@ -377,7 +374,7 @@ fn pick_manifest_inner(
     Ok(entries
         .into_iter()
         .next()
-        .map(|(_, m)| decorate_avoid(m, opts.avoid.as_deref())))
+        .map(|(_, m)| decorate_avoid(m.clone(), opts.avoid.as_deref())))
 }
 
 /// `normalizePackageBin(manifest)` from `npm-normalize-package-bin`.
@@ -424,12 +421,12 @@ pub fn pick_manifest(
 ) -> Result<Manifest, PickError> {
     let picked = pick_manifest_inner(packument, wanted, opts)?
         .map(normalize_package_bin);
+    let empty = Map::new();
     let restricted = packument
         .get("policyRestrictions")
         .and_then(|p| p.get("versions"))
         .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+        .unwrap_or(&empty);
 
     if let Some(picked) = &picked {
         let version = picked.get("version").and_then(Value::as_str).unwrap_or("");

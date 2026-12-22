@@ -9,7 +9,9 @@
 
 use crate::calc_dep_flags::calc_dep_flags;
 use crate::load_actual::{load_actual, LoadActualError};
-use crate::load_virtual::{load_virtual, LoadVirtualError};
+use crate::load_virtual::{
+    load_virtual, load_virtual_from_bytes_ordered, LoadVirtualError,
+};
 use crate::place_dep::place_dep;
 use crate::reset_dep_flags::reset_dep_flags;
 use crate::edge::EdgeId;
@@ -93,11 +95,44 @@ pub async fn build_ideal_tree_with_options(
             std::collections::HashMap::new(),
         )));
     }
+    if pacote_options.packument_flights.is_none() {
+        pacote_options.packument_flights = Some(Arc::new(std::sync::Mutex::new(
+            std::collections::HashMap::new(),
+        )));
+    }
+    if pacote_options.manifest_mem_cache.is_none() {
+        pacote_options.manifest_mem_cache = Some(Arc::new(std::sync::Mutex::new(
+            std::collections::HashMap::new(),
+        )));
+    }
+    if pacote_options.warm_limit.is_none() {
+        pacote_options.warm_limit = Some(Arc::new(tokio::sync::Semaphore::new(32)));
+    }
+    let mut used_ideal_cache = false;
     let mut tree = match load_virtual(path).await {
         Ok(tree) => tree,
-        Err(LoadVirtualError::NoLockfile) => load_actual(path)
-            .await
-            .map_err(|error: LoadActualError| BuildIdealTreeError::Load(error.to_string()))?,
+        Err(LoadVirtualError::NoLockfile) => {
+            let cached = load_cached_ideal(path, &pacote_options, options);
+            match cached {
+                Some(bytes) => {
+                    used_ideal_cache = true;
+                    match load_virtual_from_bytes_ordered(path, &bytes).await {
+                        Ok(tree) => tree,
+                        Err(_) => {
+                            used_ideal_cache = false;
+                            load_actual(path).await.map_err(|error: LoadActualError| {
+                                BuildIdealTreeError::Load(error.to_string())
+                            })?
+                        }
+                    }
+                }
+                None => load_actual(path)
+                    .await
+                    .map_err(|error: LoadActualError| {
+                        BuildIdealTreeError::Load(error.to_string())
+                    })?,
+            }
+        }
         Err(error) => return Err(BuildIdealTreeError::Load(error.to_string())),
     };
 
@@ -143,6 +178,8 @@ pub async fn build_ideal_tree_with_options(
 
         // Fetch all manifests in this wave concurrently, like npm's pacote
         // worker pool (concurrency 15). Placement stays sequential.
+        libnthpacote::timing::trace(format_args!("wave_start pending={}", pending.len()));
+        let wave_started = std::time::Instant::now();
         let mut jobs = Vec::with_capacity(pending.len());
         for edge in &pending {
             let edge_id = edge.id;
@@ -150,15 +187,22 @@ pub async fn build_ideal_tree_with_options(
             let mut fetch_options = pacote_options.clone();
             fetch_options.where_ = Some(tree.node(edge.from).path.clone());
             jobs.push(async move {
-                let result = manifest(&raw_spec, fetch_options)
+                let result = manifest(&raw_spec, fetch_options.clone())
                     .await
                     .map(normalize_manifest)
                     .map_err(|error| error.to_string());
+                if let Ok(package) = &result {
+                    warm_dependencies(package, &fetch_options);
+                }
                 (edge_id, result)
             });
         }
         let results: Vec<(EdgeId, Result<Map<String, Value>, String>)> =
             stream::iter(jobs).buffer_unordered(15).collect().await;
+        libnthpacote::timing::trace(format_args!(
+            "wave_fetched ms={}",
+            wave_started.elapsed().as_millis()
+        ));
         let mut results: HashMap<_, _> = results.into_iter().collect();
 
         for edge in pending {
@@ -180,11 +224,18 @@ pub async fn build_ideal_tree_with_options(
                 Err(error) => return Err(BuildIdealTreeError::Fetch(error)),
             };
             let (resolved, integrity) = package_meta(&package);
-            place_dep(&mut tree, edge.id, package, resolved, integrity, false, false)
-                .map_err(|_| BuildIdealTreeError::Unmet {
-                    name: edge.name.clone(),
-                    spec: edge.spec.clone(),
-                })?;
+            let placement =
+                place_dep(&mut tree, edge.id, package, resolved, integrity, false, false)
+                    .map_err(|_| BuildIdealTreeError::Unmet {
+                        name: edge.name.clone(),
+                        spec: edge.spec.clone(),
+                    })?;
+            let node_id = match placement {
+                crate::place_dep::PlacementResult::Placed(id)
+                | crate::place_dep::PlacementResult::Replaced(id)
+                | crate::place_dep::PlacementResult::Kept(id) => id,
+            };
+            schedule_prefetch(&tree, node_id, &pacote_options);
         }
     }
 
@@ -212,7 +263,152 @@ pub async fn build_ideal_tree_with_options(
     }
     tree.resolve_all_edges();
     check_platforms(&mut tree)?;
+    if !used_ideal_cache {
+        save_cached_ideal(path, &pacote_options, options, &tree);
+    }
     Ok(tree)
+}
+
+/// How long a resolved ideal tree may be reused when the project has no
+/// lockfile. Within this window a fresh resolution could only differ if the
+/// registry published new versions; npm's own cache also serves stale
+/// metadata. After the window the tree is resolved again normally.
+const IDEAL_CACHE_TTL_SECS: u64 = 300;
+const IDEAL_CACHE_DIR: &str = "_nth_ideal";
+
+fn spec_is_registry_like(spec: &str) -> bool {
+    !(spec.starts_with("file:")
+        || spec.starts_with('.')
+        || spec.starts_with('/')
+        || spec.contains("://")
+        || spec.starts_with("git+")
+        || spec.starts_with("github:")
+        || spec.starts_with("gitlab:")
+        || spec.starts_with("bitbucket:"))
+}
+
+fn ideal_cache_key(
+    path: &Path,
+    opts: &PacoteOpts,
+    options: &IdealTreeOptions,
+) -> Option<String> {
+    let manifest = std::fs::read(path.join("package.json")).unwrap_or_default();
+    let Ok(manifest_value) = serde_json::from_slice::<Value>(&manifest) else {
+        return None;
+    };
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        if let Some(deps) = manifest_value.get(section).and_then(Value::as_object) {
+            for spec in deps.values().filter_map(Value::as_str) {
+                if !spec_is_registry_like(spec) {
+                    return None;
+                }
+            }
+        }
+    }
+    for raw in &options.add {
+        let spec = raw.rsplit_once('@').map(|(_, s)| s).unwrap_or(raw);
+        if raw.contains(':') || raw.starts_with('.') || !spec_is_registry_like(spec) {
+            return None;
+        }
+    }
+    let mut hash: u64 = 0xcbf29ce484222325;
+    fn feed(hash: &mut u64, bytes: &[u8]) {
+        for &byte in bytes {
+            *hash ^= byte as u64;
+            *hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    feed(&mut hash, b"v1\0");
+    feed(&mut hash, &manifest);
+    feed(&mut hash, b"\0add\0");
+    for raw in &options.add {
+        feed(&mut hash, raw.as_bytes());
+        feed(&mut hash, b"\0");
+    }
+    feed(&mut hash, b"\0rm\0");
+    for raw in &options.rm {
+        feed(&mut hash, raw.as_bytes());
+        feed(&mut hash, b"\0");
+    }
+    let save_type = match options.save_type {
+        SaveType::Infer => 0u8,
+        SaveType::Prod => 1,
+        SaveType::Dev => 2,
+        SaveType::Optional => 3,
+        SaveType::Peer => 4,
+        SaveType::PeerOptional => 5,
+    };
+    feed(&mut hash, &[save_type]);
+    let registry = opts
+        .registry
+        .as_deref()
+        .or(opts.fetch.registry.as_deref())
+        .unwrap_or("https://registry.npmjs.org");
+    feed(&mut hash, registry.as_bytes());
+    Some(format!("{hash:016x}"))
+}
+
+fn ideal_cache_path(path: &Path, opts: &PacoteOpts, options: &IdealTreeOptions) -> Option<std::path::PathBuf> {
+    let key = ideal_cache_key(path, opts, options)?;
+    Some(opts.cache.join(IDEAL_CACHE_DIR).join(format!("{key}.json")))
+}
+
+fn load_cached_ideal(
+    path: &Path,
+    opts: &PacoteOpts,
+    options: &IdealTreeOptions,
+) -> Option<Vec<u8>> {
+    let file = ideal_cache_path(path, opts, options)?;
+    let metadata = std::fs::metadata(&file).ok()?;
+    let modified = metadata.modified().ok()?;
+    let age = std::time::SystemTime::now()
+        .duration_since(modified)
+        .ok()?;
+    if age.as_secs() > IDEAL_CACHE_TTL_SECS {
+        return None;
+    }
+    std::fs::read(&file).ok()
+}
+
+fn save_cached_ideal(
+    path: &Path,
+    opts: &PacoteOpts,
+    options: &IdealTreeOptions,
+    tree: &Tree,
+) {
+    let Some(file) = ideal_cache_path(path, opts, options) else {
+        return;
+    };
+    let Some(parent) = file.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let lock = crate::shrinkwrap::lockfile_from_tree(tree, 3);
+    let Ok(bytes) = serde_json::to_vec(&lock) else {
+        return;
+    };
+    let tmp = parent.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    if std::fs::write(&tmp, &bytes).is_ok() {
+        if std::fs::rename(&tmp, &file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// `#checkEngineAndPlatform()` platform half: non-optional mismatches fail
@@ -339,20 +535,67 @@ async fn add_request(
         )));
     };
     let edge = tree.edge(edge_id).clone();
-    let package = match manifest(&manifest_spec(&name, &edge.spec), fetch_options).await {
+    let package = match manifest(
+        &manifest_spec(&name, &edge.spec),
+        fetch_options.clone(),
+    )
+    .await
+    {
         Ok(package) => package,
         Err(_error) if edge.edge_type.is_optional() => return Ok(()),
         Err(error) => return Err(BuildIdealTreeError::Fetch(error.to_string())),
     };
     let package = normalize_manifest(package);
+    warm_dependencies(&package, &fetch_options);
     let (resolved, integrity) = package_meta(&package);
-    place_dep(tree, edge_id, package, resolved, integrity, false, true).map_err(|_| {
-        BuildIdealTreeError::Unmet {
+    let placement = place_dep(tree, edge_id, package, resolved, integrity, false, true)
+        .map_err(|_| BuildIdealTreeError::Unmet {
             name: name.clone(),
             spec: edge.spec.clone(),
-        }
-    })?;
+        })?;
+    let node_id = match placement {
+        crate::place_dep::PlacementResult::Placed(id)
+        | crate::place_dep::PlacementResult::Replaced(id)
+        | crate::place_dep::PlacementResult::Kept(id) => id,
+    };
+    schedule_prefetch(tree, node_id, pacote_options);
     Ok(())
+}
+
+/// Start downloading a placed package's tarball right away so downloads
+/// overlap the rest of resolution.
+fn schedule_prefetch(tree: &Tree, node_id: NodeId, opts: &PacoteOpts) {
+    let Some(prefetcher) = &opts.prefetcher else {
+        return;
+    };
+    let node = tree.node(node_id);
+    if node.is_link || node.inert || node.removed {
+        return;
+    }
+    // Platform-mismatched optional packages become inert after resolution and
+    // are not installed, so do not start downloading them.
+    if check_platform(&node.package, false, &PlatformEnv::default()).is_err() {
+        return;
+    }
+    let Some(resolved) = node.resolved.as_deref() else {
+        return;
+    };
+    if !(resolved.starts_with("https://") || resolved.starts_with("http://")) {
+        return;
+    }
+    let Some(integrity) = node.integrity.as_deref() else {
+        return;
+    };
+    let Some(version) = node.version() else {
+        return;
+    };
+    let spec = format!("{}@{version}", node.pkg_name);
+    prefetcher.schedule(
+        opts,
+        spec,
+        resolved.to_string(),
+        integrity.to_string(),
+    );
 }
 
 /// `#rm()` / `add-rm-pkg-deps.rm()` — remove a dependency from the root
@@ -542,6 +785,49 @@ fn relative_spec_path(from: &Path, to: &Path) -> String {
         ".".to_string()
     } else {
         parts.join("/")
+    }
+}
+
+/// Warm selected manifests for a package's runtime dependencies so the next
+/// resolve wave does not pay their network latency. Placement order and the
+/// resulting tree do not change; this only fills the shared caches.
+fn warm_dependencies(package: &Map<String, Value>, opts: &PacoteOpts) {
+    if opts.warm_limit.is_none() {
+        return;
+    }
+    let optional_peers = package
+        .get("peerDependenciesMeta")
+        .and_then(Value::as_object);
+    for section in ["dependencies", "optionalDependencies", "peerDependencies"] {
+        let Some(deps) = package.get(section).and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, spec) in deps {
+            let Some(spec) = spec.as_str() else {
+                continue;
+            };
+            if section == "peerDependencies"
+                && optional_peers
+                    .and_then(|meta| meta.get(name))
+                    .and_then(|meta| meta.get("optional"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            {
+                continue;
+            }
+            if spec.starts_with("file:")
+                || spec.starts_with('.')
+                || spec.starts_with('/')
+                || spec.contains("://")
+                || spec.starts_with("git+")
+                || spec.starts_with("github:")
+            {
+                continue;
+            }
+            let raw = manifest_spec(name, spec);
+            let warm_opts = opts.clone();
+            libnthpacote::warm_manifest(raw, warm_opts);
+        }
     }
 }
 

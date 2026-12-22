@@ -418,6 +418,69 @@ async fn to_registry_response(resp: reqwest::Response) -> Result<RegistryRespons
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ClientKey {
+    strict_ssl: bool,
+    proxy: Option<String>,
+    ca: Option<String>,
+    identity: Option<String>,
+    /// 0 = metadata / other requests, 1 = tarball downloads. A separate
+    /// connection keeps many large tarball streams from starving small
+    /// metadata requests on one HTTP/2 connection.
+    class: u8,
+}
+
+fn shared_client(opts: &FetchOpts, auth: &Auth) -> Result<reqwest::Client, FetchError> {
+    let proxy = opts
+        .https_proxy
+        .as_ref()
+        .or(opts.proxy.as_ref())
+        .cloned();
+    let identity = match (&auth.cert, &auth.key) {
+        (Some(cert), Some(key)) => Some(format!("{cert}\n{key}")),
+        _ => None,
+    };
+    let class = u8::from(opts.headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("pacote-req-type") && value == "tarball"
+    }));
+    let key = ClientKey {
+        strict_ssl: opts.strict_ssl,
+        proxy,
+        ca: opts.ca.clone(),
+        identity,
+        class,
+    };
+    static CLIENTS: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<ClientKey, reqwest::Client>>,
+    > = std::sync::OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(map) = clients.lock() {
+        if let Some(client) = map.get(&key) {
+            return Ok(client.clone());
+        }
+    }
+    let mut builder = reqwest::Client::builder()
+        .danger_accept_invalid_certs(!key.strict_ssl)
+        .pool_max_idle_per_host(64)
+        .http2_adaptive_window(true)
+        .tcp_nodelay(true);
+    if let Some(proxy) = &key.proxy {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
+    if let Some(ca) = &key.ca {
+        builder = builder.add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes())?);
+    }
+    if let Some(identity) = &key.identity {
+        // FLAG: reqwest takes one combined PEM; JS passes cert/key separately.
+        builder = builder.identity(reqwest::Identity::from_pem(identity.as_bytes())?);
+    }
+    let client = builder.build()?;
+    if let Ok(mut map) = clients.lock() {
+        map.insert(key, client.clone());
+    }
+    Ok(client)
+}
+
 /// make-fetch-happen's exponential backoff, capped by `fetchRetryMaxtimeout`.
 fn retry_wait(opts: &FetchOpts, attempt: u32) -> Duration {
     let factor = opts.retry_factor.max(1) as u128;
@@ -509,22 +572,9 @@ pub async fn reg_fetch(uri: &str, opts: &FetchOpts) -> Result<RegistryResponse, 
     }
 
     // Transport (see the file header for what make-fetch-happen provided).
-    let mut builder = reqwest::Client::builder()
-        .timeout(opts.timeout.unwrap_or(Duration::from_millis(30_000)))
-        .danger_accept_invalid_certs(!opts.strict_ssl);
-
-    if let Some(proxy) = opts.https_proxy.as_ref().or(opts.proxy.as_ref()) {
-        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
-    }
-    if let Some(ca) = &opts.ca {
-        builder = builder.add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes())?);
-    }
-    if let (Some(cert), Some(key)) = (&auth.cert, &auth.key) {
-        // FLAG: reqwest takes one combined PEM; JS passes cert/key separately.
-        let combined = format!("{cert}\n{key}");
-        builder = builder.identity(reqwest::Identity::from_pem(combined.as_bytes())?);
-    }
-    let client = builder.build()?;
+    // Reuse one client per connection configuration so TLS sessions and the
+    // HTTP/2 connection are shared across packument and tarball requests.
+    let client = shared_client(&opts, &auth)?;
 
     let http_method = reqwest::Method::from_bytes(method.as_bytes())
         .map_err(|e| FetchError::BadUrl(e.to_string()))?;
