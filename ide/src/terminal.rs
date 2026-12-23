@@ -392,10 +392,7 @@ fn parse_extended_color(
         let g = flat.get(index + 3).and_then(|s| s.first());
         let b = flat.get(index + 4).and_then(|s| s.first());
         if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-            return (
-                Some(ColorSpec::Rgb(*r as u8, *g as u8, *b as u8)),
-                4,
-            );
+            return (Some(ColorSpec::Rgb(*r as u8, *g as u8, *b as u8)), 4);
         }
     }
     (None, 0)
@@ -445,9 +442,7 @@ impl vte::Perform for Emulator {
     ) {
         let private = intermediates.contains(&b'?');
         let flat: Vec<&[u16]> = params.iter().collect();
-        let raw = |idx: usize| -> Option<u16> {
-            flat.get(idx).and_then(|s| s.first()).copied()
-        };
+        let raw = |idx: usize| -> Option<u16> { flat.get(idx).and_then(|s| s.first()).copied() };
         let p = |idx: usize, default: usize| -> usize {
             raw(idx)
                 .map(|v| v as usize)
@@ -684,6 +679,42 @@ impl TerminalSession {
         rows: usize,
         ctx: egui::Context,
     ) -> Result<Self, String> {
+        let shell = default_shell();
+        let command = CommandBuilder::new(&shell);
+        Self::spawn_with_command(id, name, cwd, command, &shell, cols, rows, ctx)
+    }
+
+    /// Spawn one program directly in the PTY (used for Gradle tasks).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_command(
+        id: SessionId,
+        name: String,
+        cwd: &Path,
+        program: &Path,
+        args: &[String],
+        cols: usize,
+        rows: usize,
+        ctx: egui::Context,
+    ) -> Result<Self, String> {
+        let mut command = CommandBuilder::new(program);
+        for arg in args {
+            command.arg(arg);
+        }
+        let label = program.display().to_string();
+        Self::spawn_with_command(id, name, cwd, command, &label, cols, rows, ctx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_with_command(
+        id: SessionId,
+        name: String,
+        cwd: &Path,
+        mut command: CommandBuilder,
+        label: &str,
+        cols: usize,
+        rows: usize,
+        ctx: egui::Context,
+    ) -> Result<Self, String> {
         let pty_system = native_pty_system();
         let cols = cols.max(2) as u16;
         let rows = rows.max(1) as u16;
@@ -696,8 +727,6 @@ impl TerminalSession {
             })
             .map_err(|error| format!("Could not open a PTY: {error}"))?;
 
-        let shell = default_shell();
-        let mut command = CommandBuilder::new(&shell);
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -705,7 +734,7 @@ impl TerminalSession {
         let child = pair
             .slave
             .spawn_command(command)
-            .map_err(|error| format!("Could not start {shell}: {error}"))?;
+            .map_err(|error| format!("Could not start {label}: {error}"))?;
         drop(pair.slave);
 
         let pid = {
@@ -882,7 +911,9 @@ pub enum SplitDirection {
 /// Pane tree: `Split { direction, children }` or `Leaf(session)`.
 #[derive(Clone, Debug)]
 pub enum PaneNode {
-    Leaf { id: SessionId },
+    Leaf {
+        id: SessionId,
+    },
     Split {
         direction: SplitDirection,
         ratio: f32,
@@ -1004,6 +1035,47 @@ impl TerminalState {
         Some(session_id)
     }
 
+    /// Open a new tab that runs one program (for example a Gradle task).
+    pub fn new_command_tab(
+        &mut self,
+        cwd: &Path,
+        program: &Path,
+        args: &[String],
+        title: &str,
+        ctx: &egui::Context,
+    ) -> Option<SessionId> {
+        let id = self.next_session_id;
+        self.next_session_id += 1;
+        match TerminalSession::spawn_command(
+            id,
+            title.to_string(),
+            cwd,
+            program,
+            args,
+            80,
+            24,
+            ctx.clone(),
+        ) {
+            Ok(session) => {
+                self.sessions.insert(id, session);
+                let tab_id = self.next_tab_id;
+                self.next_tab_id += 1;
+                self.tabs.push(TerminalTab {
+                    id: tab_id,
+                    title: title.to_string(),
+                    root: PaneNode::leaf(id),
+                });
+                self.active_tab = self.tabs.len() - 1;
+                self.focused_session = Some(id);
+                Some(id)
+            }
+            Err(error) => {
+                eprintln!("terminal: {error}");
+                None
+            }
+        }
+    }
+
     fn spawn_session(&mut self, cwd: &Path, ctx: &egui::Context) -> Option<SessionId> {
         let id = self.next_session_id;
         self.next_session_id += 1;
@@ -1019,12 +1091,7 @@ impl TerminalState {
         }
     }
 
-    pub fn split_focused(
-        &mut self,
-        direction: SplitDirection,
-        cwd: &Path,
-        ctx: &egui::Context,
-    ) {
+    pub fn split_focused(&mut self, direction: SplitDirection, cwd: &Path, ctx: &egui::Context) {
         let Some(focused) = self.focused_session else {
             return;
         };
@@ -1120,7 +1187,13 @@ mod tests {
     fn line_text(emu: &Emulator, row: usize) -> String {
         let start = emu.scrollback.len() + row;
         emu.abs_line(start)
-            .map(|line| line.iter().map(|cell| cell.ch).collect::<String>().trim_end().to_string())
+            .map(|line| {
+                line.iter()
+                    .map(|cell| cell.ch)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 

@@ -1,8 +1,8 @@
 [package]
-name = "ide-ide"
+name = "nth-ide"
 version = "0.1.0"
 edition = "2021"
-description = "IDE ide by Nothing Suite - UI shell"
+description = "Nothing IDE - desktop IDE with the embedded nth package manager"
 
 [dependencies]
 eframe = "0.38.0"
@@ -11,14 +11,18 @@ toml = "1"
 dirs = "7"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.17.2"
-nth = { path = "../Nthsrc/nth" }
+nth = { path = "../Nthsrc/nth", default-features = false }
 libnthsearch = { path = "../Nthsrc/libnthsearch" }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+toml_edit = "0.25"
 tokio = { version = "1", features = ["full"] }
 portable-pty = "0.9.0"
 vte = "0.15.0"
 arboard = "3"
 resvg = "0.48.1"
+
+[dev-dependencies]
+tempfile = "3"
 
 # Optimize dependencies (including the embedded nth package manager) even in
 # debug builds. This keeps installs and JSON hashing fast during development.
@@ -30,3 +34,8 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# libnthconfig is large and dominates release build time at opt-level 3.
+# Building it at opt-level 1 keeps installs fast and cuts build time a lot.
+[profile.release.package.libnthconfig]
+opt-level = 1

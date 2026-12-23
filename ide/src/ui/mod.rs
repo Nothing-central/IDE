@@ -1,7 +1,9 @@
 pub mod activity_bar;
+pub mod android_panel;
 pub mod bottom_panel;
 pub mod command_palette;
 pub mod editor;
+pub mod git_panel;
 pub mod new_project;
 pub mod nth_toast;
 pub mod process_panel;

@@ -1998,26 +1998,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ide-ide"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "dirs",
- "eframe",
- "image",
- "libnthsearch",
- "nth",
- "portable-pty",
- "resvg",
- "rfd",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "vte",
-]
-
-[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2248,6 +2228,7 @@ dependencies = [
  "libnthnpkgarg",
  "libnthpackagejson",
  "libnthpacote",
+ "libnthproclog",
  "libnthrunscript",
  "libnthsemver",
  "serde",
@@ -2277,13 +2258,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libnthchalk"
-version = "0.1.0"
-dependencies = [
- "regex",
-]
-
-[[package]]
 name = "libnthconfig"
 version = "0.1.0"
 dependencies = [
@@ -2291,6 +2265,7 @@ dependencies = [
  "indexmap",
  "libc",
  "libnthabbrev",
+ "libnthinstallchecks",
  "libnthproclog",
  "libnthsemver",
  "regex",
@@ -2368,16 +2343,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libnthpack"
-version = "0.1.0"
-dependencies = [
- "libnthnpkgarg",
- "libnthpacote",
- "libnthrunscript",
- "serde_json",
-]
-
-[[package]]
 name = "libnthpackagejson"
 version = "0.1.0"
 dependencies = [
@@ -2402,10 +2367,12 @@ dependencies = [
 name = "libnthpacote"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libnthcacache",
  "libnthfetch",
  "libnthgit",
  "libnthhostedgit",
+ "libnthinstallchecks",
  "libnthinstalledcontents",
  "libnthnpkgarg",
  "libnthpackagejson",
@@ -2435,14 +2402,6 @@ name = "libnthproclog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "libnthredact"
-version = "0.1.0"
-dependencies = [
- "regex",
- "url",
 ]
 
 [[package]]
@@ -2499,18 +2458,6 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde_json",
-]
-
-[[package]]
-name = "libnthversion"
-version = "0.1.0"
-dependencies = [
- "libnthgit",
- "libnthrunscript",
- "semver",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -2767,28 +2714,41 @@ dependencies = [
 
 [[package]]
 name = "nth"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "libc",
- "libnthabbrev",
  "libntharborist",
- "libnthchalk",
  "libnthconfig",
- "libnthfetch",
- "libnthgit",
+ "libnthinstallchecks",
  "libnthnpkgarg",
- "libnthpack",
  "libnthpackagejson",
  "libnthpacote",
  "libnthproclog",
- "libnthredact",
- "libnthsemver",
- "libnthssri",
- "libnthtar",
- "libnthversion",
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "nth-ide"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "dirs",
+ "eframe",
+ "image",
+ "libnthsearch",
+ "nth",
+ "portable-pty",
+ "resvg",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "vte",
 ]
 
 [[package]]
@@ -4792,6 +4752,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

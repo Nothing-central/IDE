@@ -1,9 +1,11 @@
+use crate::android_bridge::AndroidEvent;
 use crate::lint::{LintDiagnostic, LintEvent};
 use crate::nth_embed::{self, NthEvent, PackageHit, ProjectSnapshot};
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui;
 use eframe::egui;
+use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,7 +13,7 @@ use std::sync::{
     mpsc::{self, Receiver, Sender},
     Arc, Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -43,6 +45,15 @@ pub struct OpenFile {
     pub text: String,
     pub dirty: bool,
     pub path: Option<PathBuf>,
+}
+
+/// Caret position in the active editor file (character index, 1-based line,
+/// 0-based column).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditorCursor {
+    pub char_index: usize,
+    pub line: usize,
+    pub column: usize,
 }
 
 pub struct IdeApp {
@@ -96,6 +107,49 @@ pub struct IdeApp {
     pub run_configs: Vec<crate::templates::RunConfig>,
     pub run_config_index: usize,
     pub node: crate::node::NodeInfo,
+    // Git panel and Release helper.
+    pub git_available: bool,
+    pub git_status: Option<crate::git::GitStatus>,
+    pub git_status_error: Option<crate::git::GitError>,
+    pub git_branches: crate::git::BranchList,
+    pub git_diff: Option<crate::git::DiffText>,
+    pub git_selected: Option<crate::git::DiffSelection>,
+    pub git_history: Vec<crate::git::CommitInfo>,
+    pub git_command_log: Vec<crate::git::CommandLog>,
+    pub git_error_banner: Option<crate::git::GitError>,
+    pub git_message: Option<String>,
+    pub git_commit_message: String,
+    pub git_branch_new: String,
+    pub commit_confirm: Option<Vec<crate::git::RiskyFile>>,
+    pub push_dialog: Option<crate::git_bridge::PushDialog>,
+    pub push_preview_pending: bool,
+    pub git_last_refresh: Instant,
+    pub git_worker: crate::git::worker::GitWorker,
+    pub release: crate::git::release_state::ReleaseState,
+    // Android tools: Gradle, adb and logcat.
+    pub android_tx: Sender<AndroidEvent>,
+    pub android_rx: Receiver<AndroidEvent>,
+    pub android_devices: Vec<crate::android::AndroidDevice>,
+    pub android_device_error: Option<String>,
+    pub android_selected_device: Option<String>,
+    pub android_apk_path: String,
+    pub android_component: String,
+    pub android_message: Option<(String, bool)>,
+    pub android_tool_busy: Option<String>,
+    pub gradle_tool: Option<crate::android::GradleTool>,
+    pub gradle_tasks: Vec<crate::android::GradleTask>,
+    pub gradle_tasks_loading: bool,
+    pub gradle_error: Option<String>,
+    pub gradle_filter: String,
+    pub logcat_stream: Option<crate::android::LogcatStream>,
+    pub logcat_buffer: VecDeque<crate::android::LogcatLine>,
+    pub logcat_level: crate::android::LogLevel,
+    pub logcat_filter: String,
+    pub logcat_paused: bool,
+    pub logcat_device: Option<String>,
+    pub editor_cursor: Option<EditorCursor>,
+    /// package.json section used when adding a package from the Packages tab.
+    pub pkg_save_type: nth::SaveType,
 }
 
 pub enum TerminalEvent {
@@ -117,6 +171,7 @@ impl IdeApp {
         let nth_snapshot = nth_embed::read_project_snapshot(&project_root);
         let (nth_tx, nth_rx) = mpsc::channel();
         let (lint_tx, lint_rx) = mpsc::channel();
+        let (android_tx, android_rx) = mpsc::channel();
         let terminal = crate::terminal::TerminalState::new(&project_root, &cc.egui_ctx);
         let mut app = Self {
             settings,
@@ -171,7 +226,50 @@ impl IdeApp {
             run_configs,
             run_config_index: 0,
             node,
+            git_available: false,
+            git_status: None,
+            git_status_error: None,
+            git_branches: crate::git::BranchList::default(),
+            git_diff: None,
+            git_selected: None,
+            git_history: Vec::new(),
+            git_command_log: Vec::new(),
+            git_error_banner: None,
+            git_message: None,
+            git_commit_message: String::new(),
+            git_branch_new: String::new(),
+            commit_confirm: None,
+            push_dialog: None,
+            push_preview_pending: false,
+            git_last_refresh: Instant::now() - Duration::from_secs(60),
+            git_worker: crate::git::worker::GitWorker::new(),
+            release: crate::git::release_state::ReleaseState::new(),
+            android_tx,
+            android_rx,
+            android_devices: Vec::new(),
+            android_device_error: None,
+            android_selected_device: None,
+            android_apk_path: String::new(),
+            android_component: String::new(),
+            android_message: None,
+            android_tool_busy: None,
+            gradle_tool: None,
+            gradle_tasks: Vec::new(),
+            gradle_tasks_loading: false,
+            gradle_error: None,
+            gradle_filter: String::new(),
+            logcat_stream: None,
+            logcat_buffer: VecDeque::new(),
+            logcat_level: crate::android::LogLevel::Verbose,
+            logcat_filter: String::new(),
+            logcat_paused: false,
+            logcat_device: None,
+            editor_cursor: None,
+            pkg_save_type: nth::SaveType::Prod,
         };
+        app.reset_git_state_for_root();
+        app.reset_android_for_root();
+        app.git_refresh();
         if app.settings.nth.enable_auto_sync
             && app.nth_snapshot.has_package_json
             && !app.nth_snapshot.is_synced()
@@ -212,9 +310,7 @@ impl IdeApp {
     }
 
     pub fn build_config_index(&self) -> Option<usize> {
-        self.run_configs
-            .iter()
-            .position(|config| config.build)
+        self.run_configs.iter().position(|config| config.build)
     }
 
     pub fn run_selected_config(&mut self) {
@@ -239,10 +335,8 @@ impl IdeApp {
         let cwd = self.project_root.clone();
         if let Some(script) = &config.script {
             if crate::templates::lookup_package_script(&cwd, script).is_none() {
-                self.status_message = Some((
-                    format!("package.json has no \"{script}\" script"),
-                    true,
-                ));
+                self.status_message =
+                    Some((format!("package.json has no \"{script}\" script"), true));
                 return;
             }
         }
@@ -255,7 +349,10 @@ impl IdeApp {
     pub fn selected_config_record(&self) -> Option<crate::process::ProcessRecord> {
         let name = self
             .run_configs
-            .get(self.run_config_index.min(self.run_configs.len().saturating_sub(1)))
+            .get(
+                self.run_config_index
+                    .min(self.run_configs.len().saturating_sub(1)),
+            )
             .map(|config| config.name.clone())?;
         if let Some(record) = self
             .processes
@@ -337,10 +434,8 @@ impl IdeApp {
                 if dir != self.project_root {
                     self.open_folder(&dir);
                 }
-                self.status_message = Some((
-                    format!("Created project at {}", dir.display()),
-                    false,
-                ));
+                self.status_message =
+                    Some((format!("Created project at {}", dir.display()), false));
             }
         }
     }
@@ -349,10 +444,7 @@ impl IdeApp {
         self.settings.theme = theme::mode().toggled();
         theme::set_mode(self.settings.theme);
         self.settings.save();
-        self.status_message = Some((
-            format!("Theme: {}", theme::current().name),
-            false,
-        ));
+        self.status_message = Some((format!("Theme: {}", theme::current().name), false));
     }
 
     pub fn open_file(&mut self, path: &std::path::Path) {
@@ -400,12 +492,17 @@ impl IdeApp {
                 self.open_folder_path = path.display().to_string();
                 self.files.clear();
                 self.active_file = 0;
+                self.editor_cursor = None;
                 self.search_cached_query.clear();
                 self.search_results.clear();
                 self.status_message = Some((format!("Opened folder {}", path.display()), false));
                 self.clear_nth_project_state();
                 self.refresh_nth_snapshot();
                 self.refresh_run_configs();
+                self.reset_git_state_for_root();
+                self.reset_android_for_root();
+                self.git_refresh();
+                self.android_refresh_devices();
                 if self.settings.nth.enable_auto_sync
                     && self.nth_snapshot.has_package_json
                     && !self.nth_snapshot.is_synced()
@@ -631,7 +728,14 @@ pub fn scan_project_files(root: &Path) -> Vec<PathBuf> {
             if path.is_dir() {
                 if matches!(
                     name.as_str(),
-                    ".git" | "node_modules" | "target" | ".next" | ".cache" | "dist" | "build" | ".nth-cache"
+                    ".git"
+                        | "node_modules"
+                        | "target"
+                        | ".next"
+                        | ".cache"
+                        | "dist"
+                        | "build"
+                        | ".nth-cache"
                 ) {
                     continue;
                 }
@@ -666,12 +770,22 @@ impl eframe::App for IdeApp {
         self.poll_lint();
         self.poll_processes();
         self.poll_wizard();
+        self.poll_git();
+        self.poll_release();
+        let android_repaint = self.poll_android();
+        self.maybe_auto_refresh_git(true);
         if self.terminal_running
             || self.nth_busy
             || self.pkg_search_busy
             || self.lint_busy
             || self.processes.any_running()
             || self.wizard.creating
+            || self.git_worker.is_busy()
+            || self.release.busy.is_some()
+            || self.push_preview_pending
+            || self.gradle_tasks_loading
+            || self.android_tool_busy.is_some()
+            || android_repaint
         {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -739,9 +853,13 @@ impl eframe::App for IdeApp {
         ui::quick_open::show(self, ctx);
         ui::new_project::show(self, ctx);
         ui::settings_window::show(self, ctx);
+        ui::git_panel::dialogs(self, ctx);
     }
 
     fn on_exit(&mut self) {
+        if let Some(stream) = self.logcat_stream.take() {
+            stream.stop();
+        }
         self.terminal.kill_all();
         self.processes.stop_all();
         self.stop_terminal_command();

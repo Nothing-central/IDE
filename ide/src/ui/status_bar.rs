@@ -24,6 +24,43 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         .unwrap_or_default()
                         .to_string_lossy()
                 )));
+                if app.git_available {
+                    if let Some(status) = &app.git_status {
+                        ui.separator();
+                        if app.git_worker.is_busy() {
+                            ui.label(RichText::new("◌").small().color(theme::warn()))
+                                .on_hover_text("Git command running");
+                        }
+                        ui.label(
+                            RichText::new(format!("⑂ {}", status.label()))
+                                .small()
+                                .color(theme::text()),
+                        );
+                        if status.ahead > 0 {
+                            ui.label(
+                                RichText::new(format!("↑{}", status.ahead))
+                                    .small()
+                                    .color(theme::ok()),
+                            )
+                            .on_hover_text(format!("{} commit(s) to push", status.ahead));
+                        }
+                        if status.behind > 0 {
+                            ui.label(
+                                RichText::new(format!("↓{}", status.behind))
+                                    .small()
+                                    .color(theme::warn()),
+                            )
+                            .on_hover_text(format!("{} commit(s) to pull", status.behind));
+                        }
+                        if status.is_dirty() {
+                            ui.label(RichText::new("●").small().color(theme::warn()))
+                                .on_hover_text(format!(
+                                    "{} uncommitted change(s)",
+                                    status.entries.len()
+                                ));
+                        }
+                    }
+                }
                 if let Some((message, error)) = &app.status_message {
                     let color = if *error { theme::err() } else { theme::ok() };
                     ui.separator();
@@ -54,7 +91,13 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                         ui.add_space(4.0);
                     }
                     ui.label(s("UTF-8"));
-                    ui.label(s("Ln 1, Col 1"));
+                    let position = match &app.editor_cursor {
+                        Some(cursor) if !app.files.is_empty() => {
+                            format!("Ln {}, Col {}", cursor.line, cursor.column + 1)
+                        }
+                        _ => "Ln 1, Col 1".to_string(),
+                    };
+                    ui.label(s(&position));
                 });
             });
         });

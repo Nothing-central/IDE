@@ -208,15 +208,10 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
                     }
                 }
                 BottomTab::Gradle => {
-                    ui.label(
-                        RichText::new("Gradle task output streams here.").color(theme::text_muted()),
-                    );
+                    crate::ui::android_panel::gradle_tab(app, ui);
                 }
                 BottomTab::Logcat => {
-                    ui.label(
-                        RichText::new("Logcat filtered to your app appears here.")
-                            .color(theme::text_muted()),
-                    );
+                    crate::ui::android_panel::logcat_tab(app, ui);
                 }
             }
         });

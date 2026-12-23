@@ -20,6 +20,12 @@ const COMMANDS: &[&str] = &[
     "ESLint: Lint Project",
     "Save File",
     "Git: Commit",
+    "Git: Push…",
+    "Git: Fetch",
+    "Git: Pull (ff-only)",
+    "Android: Refresh Devices",
+    "Android: Show Android Tab",
+    "Android: List Gradle Tasks",
     "Android: New Project",
 ];
 
@@ -74,8 +80,11 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
             "Terminal: Split Right" => {
                 let cwd = app.project_root.clone();
                 let start = ctx.clone();
-                app.terminal
-                    .split_focused(crate::terminal::SplitDirection::Horizontal, &cwd, &start);
+                app.terminal.split_focused(
+                    crate::terminal::SplitDirection::Horizontal,
+                    &cwd,
+                    &start,
+                );
                 app.settings.layout.bottom_panel_visible = true;
                 app.bottom_tab = crate::app::BottomTab::Terminal;
             }
@@ -102,6 +111,39 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
             "Git: Commit" => {
                 app.sidebar_tab = crate::app::SidebarTab::Git;
                 app.settings.layout.sidebar_visible = true;
+            }
+            "Git: Push…" => {
+                app.sidebar_tab = crate::app::SidebarTab::Git;
+                app.settings.layout.sidebar_visible = true;
+                app.git_request_push_preview();
+            }
+            "Git: Fetch" => {
+                app.git_error_banner = None;
+                app.git_message = None;
+                let root = app.project_root.clone();
+                app.git_worker
+                    .send(&root, crate::git::worker::GitRequest::Fetch);
+            }
+            "Git: Pull (ff-only)" => {
+                app.git_error_banner = None;
+                app.git_message = None;
+                let root = app.project_root.clone();
+                app.git_worker
+                    .send(&root, crate::git::worker::GitRequest::Pull);
+            }
+            "Android: Refresh Devices" => {
+                app.android_refresh_devices();
+                app.sidebar_tab = crate::app::SidebarTab::Android;
+                app.settings.layout.sidebar_visible = true;
+            }
+            "Android: Show Android Tab" => {
+                app.sidebar_tab = crate::app::SidebarTab::Android;
+                app.settings.layout.sidebar_visible = true;
+            }
+            "Android: List Gradle Tasks" => {
+                app.android_list_tasks();
+                app.settings.layout.bottom_panel_visible = true;
+                app.bottom_tab = crate::app::BottomTab::Gradle;
             }
             _ => {}
         }

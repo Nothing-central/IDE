@@ -20,27 +20,127 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
             ui.add_space(4.0);
 
             let font = egui::FontId::monospace(app.settings.editor.font_size);
-            let file = &mut app.files[app.active_file];
+            let show_numbers = app.settings.editor.line_numbers;
+            let word_wrap = app.settings.editor.word_wrap;
+            let tab_width = app.settings.editor.tab_width.clamp(1, 16) as usize;
+            let active = app.active_file.min(app.files.len().saturating_sub(1));
+            app.active_file = active;
+            let text_edit_id = egui::Id::new(("editor_text", active));
+            let previous_cursor = app.editor_cursor;
+            let mut new_cursor: Option<crate::app::EditorCursor> = None;
             egui::Frame::new()
                 .fill(theme::bg_base())
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
-                    egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                        let resp = ui.add_sized(
-                            ui.available_size(),
-                            egui::TextEdit::multiline(&mut file.text)
-                                .font(font)
-                                .code_editor()
+                    let scroll = if word_wrap {
+                        egui::ScrollArea::vertical()
+                    } else {
+                        egui::ScrollArea::both()
+                    };
+                    scroll.auto_shrink(false).show(ui, |ui| {
+                        let focused = ui.memory(|memory| memory.has_focus(text_edit_id));
+                        let file = &mut app.files[active];
+                        if focused
+                            && ui.input_mut(|input| {
+                                input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                            })
+                        {
+                            let char_count = file.text.chars().count();
+                            let cursor_char = previous_cursor
+                                .map(|cursor| cursor.char_index.min(char_count))
+                                .unwrap_or(0);
+                            let column = previous_cursor.map(|cursor| cursor.column).unwrap_or(0);
+                            let spaces = tab_width - (column % tab_width);
+                            let byte_index = file
+                                .text
+                                .char_indices()
+                                .nth(cursor_char)
+                                .map(|(index, _)| index)
+                                .unwrap_or(file.text.len());
+                            file.text.insert_str(byte_index, &" ".repeat(spaces));
+                            file.dirty = true;
+                            let new_index = cursor_char + spaces;
+                            if let Some(mut state) =
+                                egui::text_edit::TextEditState::load(ui.ctx(), text_edit_id)
+                            {
+                                state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::one(
+                                        egui::text::CCursor::new(new_index),
+                                    )));
+                                state.store(ui.ctx(), text_edit_id);
+                            }
+                            new_cursor = Some(crate::app::EditorCursor {
+                                char_index: new_index,
+                                line: previous_cursor.map(|cursor| cursor.line).unwrap_or(1),
+                                column: column + spaces,
+                            });
+                        }
+                        let line_count = file.text.split('\n').count().max(1);
+                        ui.horizontal_top(|ui| {
+                            if show_numbers {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    for number in 1..=line_count {
+                                        ui.label(
+                                            RichText::new(format!("{number:>4}"))
+                                                .font(font.clone())
+                                                .color(theme::text_muted()),
+                                        );
+                                    }
+                                });
+                                ui.add_space(6.0);
+                            }
+                            let desired_width = if word_wrap {
+                                ui.available_width().max(120.0)
+                            } else {
+                                ui.available_width().max(120.0)
+                            };
+                            let output = egui::TextEdit::multiline(&mut file.text)
+                                .id(text_edit_id)
+                                .font(font.clone())
+                                .lock_focus(false)
                                 .text_color(theme::text())
                                 .frame(egui::Frame::NONE)
-                                .desired_width(f32::INFINITY),
-                        );
-                        if resp.changed() {
-                            file.dirty = true;
-                        }
+                                .desired_width(desired_width)
+                                .desired_rows(line_count.max(24))
+                                .show(ui);
+                            if output.response.changed() {
+                                file.dirty = true;
+                            }
+                            if let Some(range) = output.cursor_range {
+                                let char_index = range.primary.index.0;
+                                let (line, column) = cursor_line_column(&file.text, char_index);
+                                new_cursor = Some(crate::app::EditorCursor {
+                                    char_index,
+                                    line,
+                                    column,
+                                });
+                            }
+                        });
                     });
                 });
+            if new_cursor.is_some() {
+                app.editor_cursor = new_cursor;
+            }
         });
+}
+
+fn cursor_line_column(text: &str, char_index: usize) -> (usize, usize) {
+    let mut line = 1usize;
+    let mut column = 0usize;
+    for (index, ch) in text.chars().enumerate() {
+        if index >= char_index {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            column = 0;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
 }
 
 fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
@@ -78,9 +178,7 @@ fn tab_strip(app: &mut IdeApp, ui: &mut egui::Ui) {
                                         .fit_to_exact_size(egui::vec2(15.0, 15.0)),
                                 );
                             } else {
-                                ui.label(
-                                    RichText::new(badge).small().strong().color(badge_color),
-                                );
+                                ui.label(RichText::new(badge).small().strong().color(badge_color));
                             }
                             ui.selectable_label(active, RichText::new(label).color(color))
                         })
@@ -119,9 +217,7 @@ fn header(app: &mut IdeApp, ui: &mut egui::Ui) {
         .unwrap_or_else(|| name.clone());
     let (badge, badge_color) = theme::file_badge(&name);
     let light = theme::mode() == crate::theme::ThemeMode::Light;
-    let icon = app
-        .icons
-        .file_icon(ui.ctx(), &name, light, 16.0);
+    let icon = app.icons.file_icon(ui.ctx(), &name, light, 16.0);
     let header_ctx = ui.ctx().clone();
     let _ = &header_ctx;
     egui::Frame::new()
@@ -130,9 +226,7 @@ fn header(app: &mut IdeApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(texture) = &icon {
-                    ui.add(
-                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
-                    );
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)));
                 } else {
                     ui.label(RichText::new(badge).small().strong().color(badge_color));
                 }

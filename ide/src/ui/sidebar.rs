@@ -7,25 +7,19 @@ pub fn show(app: &mut IdeApp, ui: &mut egui::Ui) {
     let resp = egui::Panel::left("sidebar")
         .default_size(app.settings.layout.sidebar_width)
         .size_range(180.0..=520.0)
-        .frame(egui::Frame::new().fill(theme::bg_panel()).inner_margin(10.0))
+        .frame(
+            egui::Frame::new()
+                .fill(theme::bg_panel())
+                .inner_margin(10.0),
+        )
         .show(ui, |ui| match app.sidebar_tab {
             SidebarTab::Files => files(app, ui),
             SidebarTab::Search => search(app, ui),
-            SidebarTab::Git => placeholder(ui, "Git", "Stage, commit, branches, diff. (libgit2)"),
+            SidebarTab::Git => crate::ui::git_panel::show(app, ui),
             SidebarTab::Packages => packages(app, ui),
-            SidebarTab::Android => placeholder(
-                ui,
-                "Android",
-                "Gradle tasks, ADB devices, dependency panel.",
-            ),
+            SidebarTab::Android => crate::ui::android_panel::sidebar(app, ui),
         });
     app.settings.layout.sidebar_width = resp.response.rect.width();
-}
-
-fn placeholder(ui: &mut egui::Ui, title: &str, hint: &str) {
-    theme::section_label(ui, title);
-    ui.add_space(6.0);
-    ui.label(RichText::new(hint).color(theme::text_muted()));
 }
 
 fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
@@ -69,17 +63,15 @@ fn files(app: &mut IdeApp, ui: &mut egui::Ui) {
         true,
     );
     let light = theme::mode() == crate::theme::ThemeMode::Light;
-    let root_icon = app
-        .icons
-        .folder_icon(ui.ctx(), &project_name, state.is_open(), true, light, 16.0);
+    let root_icon =
+        app.icons
+            .folder_icon(ui.ctx(), &project_name, state.is_open(), true, light, 16.0);
     let root_name = project_name.clone();
     state
         .show_header(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(texture) = &root_icon {
-                    ui.add(
-                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
-                    );
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)));
                 } else {
                     ui.label(RichText::new("▸").color(theme::gold_bright()));
                 }
@@ -104,7 +96,9 @@ fn search(app: &mut IdeApp, ui: &mut egui::Ui) {
     let query = app.search_query.trim().to_lowercase();
     if query.is_empty() {
         ui.add_space(8.0);
-        ui.label(RichText::new("Searches text files in the open folder.").color(theme::text_muted()));
+        ui.label(
+            RichText::new("Searches text files in the open folder.").color(theme::text_muted()),
+        );
         return;
     }
     if response.changed() || app.search_cached_query != query {
@@ -162,7 +156,14 @@ fn collect_matches(
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if matches!(
             name.as_ref(),
-            ".git" | "target" | "node_modules" | ".next" | ".cache" | ".nth-cache" | "dist" | "build"
+            ".git"
+                | "target"
+                | "node_modules"
+                | ".next"
+                | ".cache"
+                | ".nth-cache"
+                | "dist"
+                | "build"
         ) {
             continue;
         }
@@ -236,8 +237,7 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
                     ui.horizontal(|ui| {
                         if let Some(texture) = &icon {
                             ui.add(
-                                egui::Image::new(texture)
-                                    .fit_to_exact_size(egui::vec2(16.0, 16.0)),
+                                egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
                             );
                         } else {
                             ui.label(RichText::new("▸").color(theme::text_muted()));
@@ -263,9 +263,7 @@ fn show_directory(app: &mut IdeApp, ui: &mut egui::Ui, directory: &Path, depth: 
             let row = ui.horizontal(|ui| {
                 ui.add_space((depth as f32) * 10.0);
                 if let Some(texture) = &icon {
-                    ui.add(
-                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)),
-                    );
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(16.0, 16.0)));
                 } else {
                     ui.label(RichText::new(badge).small().strong().color(badge_color));
                 }
@@ -409,6 +407,30 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     theme::section_label(ui, "Search npm");
     ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Add as").small().color(theme::text_muted()));
+        let label = match app.pkg_save_type {
+            nth::SaveType::Dev => "Dev dependency",
+            nth::SaveType::Optional => "Optional dependency",
+            _ => "Prod dependency",
+        };
+        egui::ComboBox::from_id_salt("pkg_save_type")
+            .selected_text(RichText::new(label).small())
+            .show_ui(ui, |ui| {
+                for (value, text) in [
+                    (nth::SaveType::Prod, "Prod dependency"),
+                    (nth::SaveType::Dev, "Dev dependency"),
+                    (nth::SaveType::Optional, "Optional dependency"),
+                ] {
+                    if ui
+                        .selectable_label(app.pkg_save_type == value, text)
+                        .clicked()
+                    {
+                        app.pkg_save_type = value;
+                    }
+                }
+            });
+    });
     let mut search = false;
     ui.horizontal(|ui| {
         let response = ui.add(
@@ -481,7 +503,9 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
                             .any(|dependency| dependency.name == hit.name);
                         ui.horizontal(|ui| {
                             if already {
-                                ui.label(RichText::new("in package.json").small().color(theme::ok()));
+                                ui.label(
+                                    RichText::new("in package.json").small().color(theme::ok()),
+                                );
                             }
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Add").small())
@@ -494,6 +518,16 @@ fn packages(app: &mut IdeApp, ui: &mut egui::Ui) {
             }
         });
     if let Some(spec) = add {
-        app.start_nth_install(vec![spec.clone()], &format!("Add {spec}"));
+        let save_type = app.pkg_save_type;
+        let section = match save_type {
+            nth::SaveType::Dev => "devDependencies",
+            nth::SaveType::Optional => "optionalDependencies",
+            _ => "dependencies",
+        };
+        app.start_nth_install_to(
+            vec![spec.clone()],
+            &format!("Add {spec} to {section}"),
+            save_type,
+        );
     }
 }

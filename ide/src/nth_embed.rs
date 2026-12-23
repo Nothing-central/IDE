@@ -204,6 +204,18 @@ impl IdeApp {
     }
 
     pub fn start_nth_install(&mut self, specs: Vec<String>, label: &str) {
+        self.start_nth_install_to(specs, label, nth::SaveType::Infer);
+    }
+
+    /// Install one or more package specs and write them to the chosen
+    /// package.json section (`dependencies`, `devDependencies` or
+    /// `optionalDependencies`).
+    pub fn start_nth_install_to(
+        &mut self,
+        specs: Vec<String>,
+        label: &str,
+        save_type: nth::SaveType,
+    ) {
         if !self.settings.nth.enable_auto_sync {
             self.status_message = Some(("nth is off in Settings".into(), true));
             return;
@@ -229,7 +241,9 @@ impl IdeApp {
             let request = if specs.is_empty() {
                 InstallRequest::default()
             } else {
-                InstallRequest::add(specs)
+                let mut request = InstallRequest::add(specs);
+                request.save_type = save_type;
+                request
             };
             let result = nth
                 .install_blocking(&request)

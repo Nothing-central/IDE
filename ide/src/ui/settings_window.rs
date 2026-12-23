@@ -29,16 +29,10 @@ pub fn show(app: &mut IdeApp, ctx: &egui::Context) {
                         ui.add_space(6.0);
                         let was_enabled = app.settings.nth.enable_auto_sync;
                         let mut auto_sync = was_enabled;
-                        let mut run_in_background = app.settings.nth.run_in_background;
                         let mut show_indicator = app.settings.nth.show_status_indicator;
                         ui.checkbox(&mut auto_sync, "Enable automatic sync");
-                        ui.checkbox(&mut run_in_background, "Run in background")
-                            .on_hover_text(
-                                "Stored setting only. nth operations always run on a worker thread.",
-                            );
                         ui.checkbox(&mut show_indicator, "Show status bar indicator");
                         app.settings.nth.enable_auto_sync = auto_sync;
-                        app.settings.nth.run_in_background = run_in_background;
                         app.settings.nth.show_status_indicator = show_indicator;
                         ui.label(
                             RichText::new(

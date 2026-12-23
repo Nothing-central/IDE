@@ -9,7 +9,6 @@ use std::path::PathBuf;
 #[serde(default)]
 pub struct NthSettings {
     pub enable_auto_sync: bool,
-    pub run_in_background: bool,
     pub show_status_indicator: bool,
 }
 
@@ -18,7 +17,6 @@ impl Default for NthSettings {
         // README: nth is on by default, with an off switch.
         Self {
             enable_auto_sync: true,
-            run_in_background: true,
             show_status_indicator: true,
         }
     }
@@ -73,11 +71,12 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub layout: LayoutSettings,
     pub theme: ThemeMode,
+    pub release: crate::git::release::ReleaseSettings,
 }
 
 impl Settings {
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("ide-ide").join("settings.toml"))
+        dirs::config_dir().map(|d| d.join("nth-ide").join("settings.toml"))
     }
 
     pub fn load() -> Self {
