@@ -1,0 +1,23 @@
+{
+  "id": "node-cli",
+  "category": "Node",
+  "category_order": 30,
+  "order": 10,
+  "name": "Node CLI",
+  "description": "Command-line tool in ESM JavaScript with argument parsing, a bin entry, and node:test unit tests.",
+  "icon": "node",
+  "tags": ["node", "cli", "javascript", "esm"],
+  "default_project_name": "my-node-cli",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A Node command-line tool" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "start", "script": "start" },
+    { "name": "test", "script": "test" }
+  ]
+}

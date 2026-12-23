@@ -28,6 +28,7 @@ pub struct NewProjectWizard {
     pub answers: Answers,
     pub project_name: String,
     pub parent_dir: String,
+    pub query: String,
     pub creating: bool,
     pub log: String,
     pub error: Option<String>,
@@ -52,6 +53,7 @@ impl NewProjectWizard {
             answers: Answers::new(),
             project_name: String::new(),
             parent_dir: default_projects_dir().display().to_string(),
+            query: String::new(),
             creating: false,
             log: String::new(),
             error: None,
@@ -64,9 +66,7 @@ impl NewProjectWizard {
     pub fn open(&mut self, templates: &[TemplateManifest]) {
         self.open = true;
         if self.template_id.is_none() {
-            self.category = templates
-                .first()
-                .map(|template| template.category.clone());
+            self.category = templates.first().map(|template| template.category.clone());
         }
         self.error = None;
         if self.parent_dir.trim().is_empty() {
@@ -77,7 +77,7 @@ impl NewProjectWizard {
     pub fn select_template(&mut self, template: &TemplateManifest) {
         self.template_id = Some(template.id.clone());
         self.category = Some(template.category.clone());
-        self.answers = template.default_answers();
+        self.answers = template.initial_answers();
         self.project_name = template.suggest_project_name();
         self.error = None;
         self.created_dir = None;
@@ -114,12 +114,8 @@ impl NewProjectWizard {
         let parent = PathBuf::from(self.parent_dir.trim());
         self.error = None;
         self.created_dir = None;
-        if project_name.is_empty() {
-            self.error = Some("Enter a project name".into());
-            return;
-        }
-        if project_name.contains(['/', '\\']) || project_name == "." || project_name == ".." {
-            self.error = Some("Project name cannot contain path separators".into());
+        if let Err(error) = template.validate_template_name(&project_name) {
+            self.error = Some(error);
             return;
         }
         if parent.as_os_str().is_empty() {
@@ -203,6 +199,7 @@ pub fn run_scaffold(
     answers: &Answers,
     log: &dyn Fn(String),
 ) -> Result<PathBuf, String> {
+    template.validate_template_name(project_name)?;
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
     let project_dir = parent.join(project_name);
@@ -220,11 +217,7 @@ pub fn run_scaffold(
 
     if let Some(_command) = &template.command {
         let spec = template.build_command(&project_dir, project_name, answers)?;
-        log(format!(
-            "Running: {} {}",
-            spec.program,
-            spec.args.join(" ")
-        ));
+        log(format!("Running: {} {}", spec.program, spec.args.join(" ")));
         run_streaming(&spec, parent, log)?;
         if !project_dir.is_dir() {
             return Err(format!(
@@ -237,11 +230,10 @@ pub fn run_scaffold(
     if !template.files.is_empty() {
         std::fs::create_dir_all(&project_dir)
             .map_err(|error| format!("Could not create {}: {error}", project_dir.display()))?;
-        log(format!("Writing {} template files", template.files.len()));
-        for (path_template, content_template) in &template.files {
-            let relative = template.render_file(path_template, project_name, answers);
-            let rendered = template.render_file(content_template, project_name, answers);
-            let target = project_dir.join(&relative);
+        let rendered_files = template.render_template_files(project_name, answers)?;
+        log(format!("Writing {} template files", rendered_files.len()));
+        for (relative, rendered) in &rendered_files {
+            let target = project_dir.join(relative);
             if let Some(dir) = target.parent() {
                 std::fs::create_dir_all(dir)
                     .map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
@@ -263,6 +255,15 @@ pub fn run_scaffold(
     };
     save_project_config(&project_dir, &config)
         .map_err(|error| format!("Could not save .ide-template.json: {error}"))?;
+
+    for step in &template.post_create {
+        match step.as_str() {
+            "git_init" => git_init_and_commit(&project_dir, project_name, log)?,
+            other => {
+                return Err(format!("Unknown post-create step: {other}"));
+            }
+        }
+    }
 
     if template.install {
         if project_dir.join("package.json").is_file() {
@@ -291,6 +292,65 @@ pub fn run_scaffold(
 
     log(format!("Project ready at {}", project_dir.display()));
     Ok(project_dir)
+}
+
+/// `git init`, stage everything and make the first commit. If the user has
+/// no git identity configured, a local fallback identity is used for this
+/// one commit (no git config is changed).
+fn git_init_and_commit(dir: &Path, project_name: &str, log: &dyn Fn(String)) -> Result<(), String> {
+    let Some(git) = find_program("git") else {
+        log("git not found: skipped git init and first commit".to_string());
+        return Ok(());
+    };
+    let run = |args: &[&str]| -> Result<crate::git::CmdOutput, String> {
+        let owned: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        crate::git::run_program(&git, &owned, dir, Duration::from_secs(30))
+            .map_err(|error| error.to_string())
+    };
+    let init = run(&["init", "-b", "main"]).or_else(|_| run(&["init"]))?;
+    if !init.success {
+        return Err(format!("git init failed: {}", init.combined()));
+    }
+    log("Initialized git repository".to_string());
+    let add = run(&["add", "--", "."])?;
+    if !add.success {
+        return Err(format!("git add failed: {}", add.combined()));
+    }
+    let has_name = run(&["config", "user.name"])
+        .map(|out| out.success && !out.stdout.trim().is_empty())
+        .unwrap_or(false);
+    let has_email = run(&["config", "user.email"])
+        .map(|out| out.success && !out.stdout.trim().is_empty())
+        .unwrap_or(false);
+    let mut args: Vec<String> = Vec::new();
+    if !has_name || !has_email {
+        args.extend([
+            "-c".to_string(),
+            "user.name=Nothing IDE".to_string(),
+            "-c".to_string(),
+            "user.email=nth-ide@localhost".to_string(),
+        ]);
+        log(
+            "Git identity is not configured: used a local fallback identity for the first commit"
+                .to_string(),
+        );
+    }
+    let message = format!("chore: initial commit for {project_name}");
+    args.extend(["commit".to_string(), "-m".to_string(), message]);
+    let commit = crate::git::run_program(&git, &args, dir, Duration::from_secs(30))
+        .map_err(|error| error.to_string())?;
+    if !commit.success {
+        return Err(format!("git commit failed: {}", commit.combined()));
+    }
+    let first = commit
+        .stdout
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("created initial commit")
+        .trim()
+        .to_string();
+    log(format!("git: {first}"));
+    Ok(())
 }
 
 fn run_streaming(spec: &CommandSpec, cwd: &Path, log: &dyn Fn(String)) -> Result<(), String> {
@@ -413,7 +473,10 @@ mod tests {
             "README.md".to_string(),
             "# {{projectName}}\n{{q:title}}\n".to_string(),
         );
-        files.insert("pkg/main.txt".to_string(), "{{projectNameSafe}}".to_string());
+        files.insert(
+            "pkg/main.txt".to_string(),
+            "{{projectNameSafe}}".to_string(),
+        );
         TemplateManifest {
             id: "test-files".to_string(),
             category: "Test".to_string(),
@@ -436,6 +499,10 @@ mod tests {
             }],
             command: None,
             files,
+            tags: vec!["test".to_string()],
+            variables: Vec::new(),
+            name_rule: None,
+            post_create: Vec::new(),
             install: false,
             run_configs: vec![crate::templates::RunConfig {
                 name: "dev".to_string(),
@@ -450,7 +517,8 @@ mod tests {
 
     #[test]
     fn writes_files_and_saves_config() {
-        let parent = std::env::temp_dir().join(format!("ide-scaffold-files-{}", std::process::id()));
+        let parent =
+            std::env::temp_dir().join(format!("ide-scaffold-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&parent);
         let template = file_template();
         let mut answers = template.default_answers();
@@ -484,19 +552,29 @@ mod tests {
             crate::templates::lookup_package_script(&dir, "dev").as_deref(),
             Some("vitepress dev docs")
         );
-        assert_eq!(crate::templates::lookup_package_script(&dir, "missing"), None);
+        assert_eq!(
+            crate::templates::lookup_package_script(&dir, "missing"),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn rejects_existing_non_empty_folder() {
-        let parent = std::env::temp_dir().join(format!("ide-scaffold-exists-{}", std::process::id()));
+        let parent =
+            std::env::temp_dir().join(format!("ide-scaffold-exists-{}", std::process::id()));
         let dir = parent.join("taken");
         let _ = std::fs::remove_dir_all(&parent);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("keep.txt"), "x").unwrap();
         let template = file_template();
-        let result = run_scaffold(&template, &parent, "taken", &template.default_answers(), &|_| {});
+        let result = run_scaffold(
+            &template,
+            &parent,
+            "taken",
+            &template.default_answers(),
+            &|_| {},
+        );
         assert!(result.is_err());
         let _ = std::fs::remove_dir_all(&parent);
     }
@@ -512,16 +590,25 @@ mod tests {
             program: "sh".to_string(),
             args: vec![
                 "-c".to_string(),
-                "mkdir -p \"$1\" && echo made > \"$1/out.txt\" && echo hello-from-cmd"
-                    .to_string(),
+                "mkdir -p \"$1\" && echo made > \"$1/out.txt\" && echo hello-from-cmd".to_string(),
                 "sh".to_string(),
                 "{projectDir}".to_string(),
             ],
         });
         let lines = std::sync::Mutex::new(Vec::<String>::new());
         let log = |line: String| lines.lock().unwrap().push(line);
-        let dir = run_scaffold(&template, &parent, "cmdproj", &template.default_answers(), &log).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("out.txt")).unwrap(), "made\n");
+        let dir = run_scaffold(
+            &template,
+            &parent,
+            "cmdproj",
+            &template.default_answers(),
+            &log,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("out.txt")).unwrap(),
+            "made\n"
+        );
         assert!(lines
             .lock()
             .unwrap()
@@ -533,10 +620,122 @@ mod tests {
             program: "sh".to_string(),
             args: vec!["-c".to_string(), "echo nope >&2; exit 3".to_string()],
         });
-        let result = run_scaffold(&failing, &parent, "failproj", &failing.default_answers(), &|_| {});
+        let result = run_scaffold(
+            &failing,
+            &parent,
+            "failproj",
+            &failing.default_answers(),
+            &|_| {},
+        );
         assert!(result.is_err());
         let message = result.unwrap_err();
         assert!(message.contains("exited with 3"), "{message}");
         let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn post_create_git_init_makes_first_commit_with_fallback_identity() {
+        crate::git::test_support::isolate();
+        let parent = tempfile::tempdir().unwrap();
+        let mut template = file_template();
+        template.name_rule = Some("crate".into());
+        template.post_create = vec!["git_init".into()];
+        let answers = template.initial_answers();
+        let dir = run_scaffold(&template, parent.path(), "demo-app", &answers, &|_| {}).unwrap();
+        assert!(dir.join(".git").is_dir());
+        assert!(dir.join(".gitignore").exists() || dir.join("README.md").is_file());
+        let log = crate::git::test_support::git_ok(&dir, &["log", "--format=%s"]);
+        assert!(log.contains("initial commit for demo-app"), "{log}");
+        let status = crate::git::test_support::git_ok(&dir, &["status", "--porcelain"]);
+        assert!(
+            status.trim().is_empty(),
+            "worktree should be clean: {status}"
+        );
+    }
+
+    #[test]
+    fn rejects_names_that_break_the_template_rule() {
+        let mut template = file_template();
+        template.name_rule = Some("crate".into());
+        let parent = tempfile::tempdir().unwrap();
+        let answers = template.initial_answers();
+        let result = run_scaffold(&template, parent.path(), "1bad", &answers, &|_| {});
+        assert!(result.is_err());
+        let result = run_scaffold(&template, parent.path(), "../escape", &answers, &|_| {});
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn unknown_placeholders_are_rejected() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut template = file_template();
+        template
+            .files
+            .insert("broken.txt".into(), "hello {{nobody}}".into());
+        let answers = template.initial_answers();
+        let result = run_scaffold(&template, parent.path(), "demo", &answers, &|_| {});
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("unknown placeholder"));
+    }
+
+    /// Network tests: only run with `NTH_NETWORK_TESTS=1`. They scaffold real
+    /// projects, install dependencies with the embedded nth, and build them.
+    #[test]
+    fn network_templates_install_and_build() {
+        if std::env::var("NTH_NETWORK_TESTS").as_deref() != Ok("1") {
+            return;
+        }
+        use crate::templates::{load_templates, Answer};
+        let cache = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_CACHE_HOME", cache.path());
+        let root = tempfile::tempdir().unwrap();
+        let templates = load_templates();
+        let cases = [
+            (
+                "nextjs-ts",
+                Some(("node_modules/.bin/next", &["build"][..])),
+            ),
+            (
+                "vite-react-ts",
+                Some(("node_modules/.bin/vite", &["build"][..])),
+            ),
+            ("node-cli", None),
+        ];
+        for (id, build) in cases {
+            let template = templates.iter().find(|t| t.id == id).unwrap().clone();
+            let mut answers = template.initial_answers();
+            answers.insert("author".into(), Answer::Text("Network Test".into()));
+            let dir = run_scaffold(&template, root.path(), id, &answers, &|_| {}).unwrap();
+            assert!(dir.join("node_modules").is_dir(), "{id}: nth install ran");
+            if let Some((program, args)) = build {
+                let binary = dir.join(program);
+                let output = std::process::Command::new(&binary)
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap_or_else(|error| {
+                        panic!("{id}: could not run {}: {error}", binary.display())
+                    });
+                assert!(
+                    output.status.success(),
+                    "{id}: build failed: {}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            } else {
+                let output = std::process::Command::new("node")
+                    .args(["bin/cli.js", "World"])
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "node-cli smoke run failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(String::from_utf8_lossy(&output.stdout).contains("World"));
+            }
+        }
     }
 }

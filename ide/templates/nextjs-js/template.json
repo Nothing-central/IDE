@@ -1,0 +1,24 @@
+{
+  "id": "nextjs-js",
+  "category": "Web App",
+  "category_order": 20,
+  "order": 20,
+  "name": "Next.js App Router (JavaScript)",
+  "description": "Next.js app with the App Router and plain JavaScript. Files are written from this template; nth installs dependencies.",
+  "icon": "next",
+  "tags": ["nextjs", "react", "javascript", "app-router", "web"],
+  "default_project_name": "my-next-app-js",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "Next.js app with the App Router" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "build", "script": "build", "build": true },
+    { "name": "start", "script": "start", "url": true }
+  ]
+}

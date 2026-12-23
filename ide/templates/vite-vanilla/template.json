@@ -1,0 +1,24 @@
+{
+  "id": "vite-vanilla",
+  "category": "Web App",
+  "category_order": 20,
+  "order": 50,
+  "name": "Vite (Vanilla JavaScript)",
+  "description": "Minimal Vite app with plain HTML, CSS, and JavaScript. No framework.",
+  "icon": "vite",
+  "tags": ["vite", "javascript", "html", "css", "web"],
+  "default_project_name": "my-vite-app",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A Vite app" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "build", "script": "build", "build": true },
+    { "name": "preview", "script": "preview", "url": true }
+  ]
+}

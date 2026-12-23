@@ -1,0 +1,23 @@
+{
+  "id": "egui-starter",
+  "category": "Rust",
+  "category_order": 100,
+  "order": 40,
+  "name": "egui Desktop App",
+  "description": "Native desktop starter using eframe and egui. A small window with a counter you can extend.",
+  "icon": "rust",
+  "tags": ["rust", "egui", "eframe", "desktop", "gui"],
+  "default_project_name": "my-egui-app",
+  "name_rule": "crate",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "An egui desktop app" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": false,
+  "run_configs": [
+    { "name": "run", "program": "cargo", "args": ["run"] },
+    { "name": "build", "program": "cargo", "args": ["build"], "build": true }
+  ]
+}

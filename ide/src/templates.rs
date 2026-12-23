@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Component, Path};
 
 include!(concat!(env!("OUT_DIR"), "/templates_generated.rs"));
 
@@ -141,6 +141,17 @@ pub struct RunConfig {
     pub build: bool,
 }
 
+/// One wizard variable shown as a text field and substituted as
+/// `{{id}}` in template files (for example `description`, `author`).
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct TemplateVariable {
+    pub id: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub default: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TemplateManifest {
     pub id: String,
@@ -166,6 +177,18 @@ pub struct TemplateManifest {
     pub install: bool,
     #[serde(default)]
     pub run_configs: Vec<RunConfig>,
+    /// Search keywords shown in the wizard.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Extra wizard variables: `{{id}}` placeholders in files.
+    #[serde(default)]
+    pub variables: Vec<TemplateVariable>,
+    /// Name validation: `npm`, `crate`, or `any` (default).
+    #[serde(default)]
+    pub name_rule: Option<String>,
+    /// Optional steps after file creation: `git_init`.
+    #[serde(default)]
+    pub post_create: Vec<String>,
 }
 
 fn default_category_order() -> i32 {
@@ -212,14 +235,25 @@ pub const PROJECT_CONFIG_FILE: &str = ".ide-template.json";
 pub fn load_templates() -> Vec<TemplateManifest> {
     let mut templates: Vec<TemplateManifest> = MANIFEST_SOURCES
         .iter()
-        .filter_map(|(name, source)| match serde_json::from_str::<TemplateManifest>(source) {
-            Ok(manifest) => Some(manifest),
-            Err(error) => {
-                eprintln!("template warning: could not parse {name}: {error}");
-                None
-            }
-        })
+        .filter_map(
+            |(name, source)| match serde_json::from_str::<TemplateManifest>(source) {
+                Ok(manifest) => Some(manifest),
+                Err(error) => {
+                    eprintln!("template warning: could not parse {name}: {error}");
+                    None
+                }
+            },
+        )
         .collect();
+    for template in &mut templates {
+        for (id, relative, content) in DIR_FILE_SOURCES {
+            if *id == template.id {
+                template
+                    .files
+                    .insert((*relative).to_string(), (*content).to_string());
+            }
+        }
+    }
     templates.sort_by(|a, b| {
         (a.category_order, a.order, &a.name).cmp(&(b.category_order, b.order, &b.name))
     });
@@ -242,12 +276,248 @@ pub fn categories(templates: &[TemplateManifest]) -> Vec<String> {
     categories.into_iter().map(|(_, name)| name).collect()
 }
 
+/// Escape a value for a JSON string or a TOML basic string (same escapes).
+pub fn escape_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Validate a project name for a template.
+/// - `npm`: lowercase URL-safe package name (npm-name rules)
+/// - `crate`: Rust crate name (ASCII letter first, then letters, digits, `_`, `-`)
+/// - `any`: no path separators or control characters
+pub fn validate_name(rule: &str, name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("Enter a project name".into());
+    }
+    if name.trim() != name {
+        return Err("Project name cannot start or end with spaces".into());
+    }
+    if name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+        return Err("Project name cannot contain path separators".into());
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err("Project name cannot contain control characters".into());
+    }
+    match rule {
+        "npm" => {
+            if name.len() > 214 {
+                return Err("npm package names are at most 214 characters".into());
+            }
+            if name != name.to_lowercase() {
+                return Err("npm package names must be lowercase".into());
+            }
+            if name.starts_with('.') || name.starts_with('_') {
+                return Err("npm package names cannot start with . or _".into());
+            }
+            if !name.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
+            }) {
+                return Err(
+                    "npm package names use only lowercase letters, digits, '-', '_' and '.'".into(),
+                );
+            }
+            if name == "node_modules" || name == "favicon.ico" {
+                return Err(format!("`{name}` is not a valid npm package name"));
+            }
+            Ok(())
+        }
+        "crate" => {
+            if name.len() > 64 {
+                return Err("Crate names are at most 64 characters".into());
+            }
+            let mut chars = name.chars();
+            let Some(first) = chars.next() else {
+                return Err("Enter a project name".into());
+            };
+            if !first.is_ascii_alphabetic() {
+                return Err("Crate names must start with an ASCII letter".into());
+            }
+            if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')) {
+                return Err("Crate names use only ASCII letters, digits, '_' and '-'".into());
+            }
+            if matches!(
+                name,
+                "as" | "async"
+                    | "await"
+                    | "break"
+                    | "const"
+                    | "continue"
+                    | "crate"
+                    | "dyn"
+                    | "else"
+                    | "enum"
+                    | "extern"
+                    | "false"
+                    | "fn"
+                    | "for"
+                    | "if"
+                    | "impl"
+                    | "in"
+                    | "let"
+                    | "loop"
+                    | "match"
+                    | "mod"
+                    | "move"
+                    | "mut"
+                    | "pub"
+                    | "ref"
+                    | "return"
+                    | "self"
+                    | "Self"
+                    | "static"
+                    | "struct"
+                    | "super"
+                    | "trait"
+                    | "true"
+                    | "type"
+                    | "unsafe"
+                    | "use"
+                    | "where"
+                    | "while"
+            ) {
+                return Err(format!(
+                    "`{name}` is a Rust keyword; choose another crate name"
+                ));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Template file paths must stay inside the project folder.
+pub fn validate_relative_path(path: &str) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("Template file path is empty".into());
+    }
+    if path.contains('\\') || path.contains('\0') {
+        return Err(format!("Template file path is not safe: {path}"));
+    }
+    let candidate = Path::new(path);
+    if candidate.is_absolute() {
+        return Err(format!("Template file path must be relative: {path}"));
+    }
+    for component in candidate.components() {
+        match component {
+            Component::Normal(_) => {}
+            _ => return Err(format!("Template file path is not safe: {path}")),
+        }
+    }
+    Ok(())
+}
+
 impl TemplateManifest {
     pub fn default_answers(&self) -> Answers {
         self.questions
             .iter()
             .map(|question| (question.id.clone(), question.default_answer()))
             .collect()
+    }
+
+    /// Answers for all questions and variables (used when a template is
+    /// selected and by the tests).
+    pub fn initial_answers(&self) -> Answers {
+        let mut answers = self.default_answers();
+        for variable in &self.variables {
+            answers
+                .entry(variable.id.clone())
+                .or_insert_with(|| Answer::Text(variable.default.clone().unwrap_or_default()));
+        }
+        answers
+    }
+
+    /// Validation rule name (`npm`, `crate`, `any`).
+    pub fn name_rule(&self) -> &str {
+        self.name_rule.as_deref().unwrap_or("any")
+    }
+
+    pub fn validate_template_name(&self, name: &str) -> Result<(), String> {
+        validate_name(self.name_rule(), name)
+    }
+
+    pub fn variable_default(&self, id: &str) -> String {
+        self.variables
+            .iter()
+            .find(|variable| variable.id == id)
+            .and_then(|variable| variable.default.clone())
+            .unwrap_or_default()
+    }
+
+    fn answer_text(&self, answers: &Answers, id: &str) -> String {
+        match answers.get(id) {
+            Some(Answer::Text(text)) => text.clone(),
+            Some(answer) => answer.text(),
+            None => self.variable_default(id),
+        }
+    }
+
+    /// True when the query matches name, description, id, category or tags.
+    pub fn matches_query(&self, query: &str) -> bool {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return true;
+        }
+        let haystack = format!(
+            "{} {} {} {} {}",
+            self.id,
+            self.name,
+            self.description,
+            self.category,
+            self.tags.join(" ")
+        )
+        .to_lowercase();
+        needle
+            .split_whitespace()
+            .all(|word| haystack.contains(word))
+    }
+
+    /// Sorted list of file paths the template writes.
+    pub fn file_list(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    /// Render every template file. Fails on an invalid name, an unsafe path
+    /// or an unknown placeholder.
+    pub fn render_template_files(
+        &self,
+        project_name: &str,
+        answers: &Answers,
+    ) -> Result<Vec<(String, String)>, String> {
+        self.validate_template_name(project_name)?;
+        let mut rendered_files = Vec::new();
+        for (path_template, content_template) in &self.files {
+            let relative = self.render_file(path_template, project_name, answers);
+            validate_relative_path(&relative)?;
+            if relative.contains("{{") {
+                return Err(format!(
+                    "Template {} has an unknown placeholder in a file path: {relative}",
+                    self.id
+                ));
+            }
+            let rendered = self.render_for(&relative, content_template, project_name, answers);
+            if let Some(position) = rendered.find("{{") {
+                let snippet: String = rendered[position..].chars().take(48).collect();
+                return Err(format!(
+                    "Template {} left an unknown placeholder in {relative}: {snippet}",
+                    self.id
+                ));
+            }
+            rendered_files.push((relative, rendered));
+        }
+        rendered_files.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(rendered_files)
     }
 
     pub fn suggest_project_name(&self) -> String {
@@ -343,8 +613,40 @@ impl TemplateManifest {
         })
     }
 
-    /// Expand `{{projectName}}` and `{{q:ID}}` placeholders in starter files.
+    /// Expand placeholders in a starter file path or content without
+    /// escaping (kept for the old inline manifests and their tests).
     pub fn render_file(&self, content: &str, project_name: &str, answers: &Answers) -> String {
+        self.render_with_escape("", content, project_name, answers)
+    }
+
+    /// Expand placeholders in a template file. Values inserted into `.json`
+    /// and `.toml` files are escaped so the output stays valid.
+    pub fn render_for(
+        &self,
+        relative_path: &str,
+        content: &str,
+        project_name: &str,
+        answers: &Answers,
+    ) -> String {
+        self.render_with_escape(relative_path, content, project_name, answers)
+    }
+
+    fn render_with_escape(
+        &self,
+        relative_path: &str,
+        content: &str,
+        project_name: &str,
+        answers: &Answers,
+    ) -> String {
+        let lower = relative_path.to_ascii_lowercase();
+        let quoted = lower.ends_with(".json") || lower.ends_with(".toml");
+        let escape = |value: &str| {
+            if quoted {
+                escape_quoted(value)
+            } else {
+                value.to_string()
+            }
+        };
         let safe_name: String = project_name
             .chars()
             .map(|ch| {
@@ -355,9 +657,21 @@ impl TemplateManifest {
                 }
             })
             .collect();
+        let description = self.answer_text(answers, "description");
+        let author = self.answer_text(answers, "author");
         let mut rendered = content
             .replace("{{projectName}}", project_name)
-            .replace("{{projectNameSafe}}", &safe_name);
+            .replace("{{projectNameSafe}}", &safe_name)
+            .replace("{{name}}", &escape(project_name))
+            .replace("{{description}}", &escape(&description))
+            .replace("{{author}}", &escape(&author));
+        for variable in &self.variables {
+            let placeholder = format!("{{{{{}}}}}", variable.id);
+            if rendered.contains(&placeholder) {
+                let value = self.answer_text(answers, &variable.id);
+                rendered = rendered.replace(&placeholder, &escape(&value));
+            }
+        }
         for question in &self.questions {
             let placeholder = format!("{{{{q:{}}}}}", question.id);
             if rendered.contains(&placeholder) {
@@ -365,7 +679,7 @@ impl TemplateManifest {
                     .get(&question.id)
                     .cloned()
                     .unwrap_or_else(|| question.default_answer());
-                rendered = rendered.replace(&placeholder, &answer.text());
+                rendered = rendered.replace(&placeholder, &escape(&answer.text()));
             }
             let path_placeholder = format!("{{{{q:{}_path}}}}", question.id);
             if rendered.contains(&path_placeholder) {
@@ -381,10 +695,7 @@ impl TemplateManifest {
     }
 
     pub fn build_run_config(&self) -> Option<RunConfig> {
-        self.run_configs
-            .iter()
-            .find(|config| config.build)
-            .cloned()
+        self.run_configs.iter().find(|config| config.build).cloned()
     }
 }
 
@@ -471,7 +782,12 @@ mod tests {
         assert!(!templates.is_empty());
         let categories = categories(&templates);
         assert_eq!(categories.first().map(String::as_str), Some("Web Service"));
-        let last_two: Vec<&str> = categories.iter().rev().take(2).map(String::as_str).collect();
+        let last_two: Vec<&str> = categories
+            .iter()
+            .rev()
+            .take(2)
+            .map(String::as_str)
+            .collect();
         assert!(last_two.contains(&"Android"));
         assert!(last_two.contains(&"Rust"));
         assert!(templates.iter().any(|t| t.id == "nextjs"));
@@ -525,6 +841,173 @@ mod tests {
             .build_command(Path::new("/tmp/demo"), "demo", &answers)
             .unwrap();
         assert!(!command.args.contains(&"--import-alias".to_string()));
+    }
+
+    #[test]
+    fn every_template_renders_valid_files_without_leftover_placeholders() {
+        let templates = load_templates();
+        assert!(templates.len() >= 16, "expected at least 16 templates");
+        for template in &templates {
+            let name = template.suggest_project_name();
+            template
+                .validate_template_name(&name)
+                .unwrap_or_else(|error| panic!("template {}: {error}", template.id));
+            let answers = template.initial_answers();
+            if template.files.is_empty() && template.command.is_some() {
+                // Command-only templates (for example `npx create-next-app`)
+                // create their files through the scaffold command.
+                continue;
+            }
+            let files = template
+                .render_template_files(&name, &answers)
+                .unwrap_or_else(|error| panic!("template {}: {error}", template.id));
+            let rendered_paths: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+            let mut expected_paths: Vec<String> = template
+                .files
+                .keys()
+                .map(|path| template.render_file(path, &name, &answers))
+                .collect();
+            expected_paths.sort();
+            assert_eq!(
+                rendered_paths, expected_paths,
+                "template {} file list",
+                template.id
+            );
+            assert!(
+                !files.is_empty(),
+                "template {} has no files to write",
+                template.id
+            );
+            for (path, content) in &files {
+                assert!(
+                    !content.contains("{{"),
+                    "template {} left a placeholder in {path}",
+                    template.id
+                );
+                let lower = path.to_ascii_lowercase();
+                if lower.ends_with(".json") {
+                    serde_json::from_str::<serde_json::Value>(content).unwrap_or_else(|error| {
+                        panic!(
+                            "template {} has invalid JSON in {path}: {error}\n{content}",
+                            template.id
+                        )
+                    });
+                } else if lower.ends_with(".toml") {
+                    toml::from_str::<toml::Value>(content).unwrap_or_else(|error| {
+                        panic!(
+                            "template {} has invalid TOML in {path}: {error}\n{content}",
+                            template.id
+                        )
+                    });
+                }
+            }
+            if let Some(path) = files.iter().find(|(path, _)| path == "package.json") {
+                let value: serde_json::Value = serde_json::from_str(&path.1).unwrap();
+                assert_eq!(
+                    value["name"],
+                    serde_json::json!(name),
+                    "template {}",
+                    template.id
+                );
+            }
+            if let Some(path) = files.iter().find(|(path, _)| path == "Cargo.toml") {
+                let value: toml::Value = toml::from_str(&path.1).unwrap();
+                assert_eq!(
+                    value["package"]["name"].as_str(),
+                    Some(name.as_str()),
+                    "template {}",
+                    template.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn new_templates_have_expected_metadata() {
+        let templates = load_templates();
+        for id in [
+            "nextjs-ts",
+            "nextjs-js",
+            "vite-react-ts",
+            "vite-react-js",
+            "vite-vanilla",
+            "node-cli",
+            "express-api",
+            "node-library",
+            "static-site",
+            "rust-bin",
+            "rust-lib",
+            "egui-starter",
+        ] {
+            let template = templates
+                .iter()
+                .find(|template| template.id == id)
+                .unwrap_or_else(|| panic!("missing template {id}"));
+            assert!(!template.tags.is_empty(), "{id} needs tags");
+            assert!(!template.description.is_empty(), "{id} needs a description");
+            let bucket = template
+                .variables
+                .iter()
+                .find(|variable| variable.id == "description")
+                .expect("description variable");
+            let _ = &bucket;
+            for question in &template.questions {
+                let _ = question;
+            }
+            if template.install {
+                assert!(template.files.contains_key("package.json"), "{id}");
+                assert!(!template.command.is_some(), "{id} writes files directly");
+            }
+        }
+    }
+
+    #[test]
+    fn substitution_escapes_values_for_json_and_toml() {
+        let templates = load_templates();
+        let template = templates.iter().find(|t| t.id == "node-cli").unwrap();
+        let mut answers = template.initial_answers();
+        answers.insert(
+            "description".into(),
+            Answer::Text("A \"quoted\" backslash \\ value".into()),
+        );
+        answers.insert("author".into(), Answer::Text("Ada Lovelace".into()));
+        let files = template.render_template_files("my-cli", &answers).unwrap();
+        let package = files.iter().find(|(p, _)| p == "package.json").unwrap();
+        let value: serde_json::Value = serde_json::from_str(&package.1).unwrap();
+        assert_eq!(value["name"], "my-cli");
+        assert_eq!(value["description"], "A \"quoted\" backslash \\ value");
+        assert_eq!(value["author"], "Ada Lovelace");
+    }
+
+    #[test]
+    fn validates_names_by_rule() {
+        assert!(validate_name("npm", "my-app").is_ok());
+        assert!(validate_name("npm", "@scope/app").is_err());
+        assert!(validate_name("npm", "My-App").is_err());
+        assert!(validate_name("npm", "my app").is_err());
+        assert!(validate_name("npm", ".hidden").is_err());
+        assert!(validate_name("crate", "my_crate").is_ok());
+        assert!(validate_name("crate", "my-crate").is_ok());
+        assert!(validate_name("crate", "1crate").is_err());
+        assert!(validate_name("crate", "my crate").is_err());
+        assert!(validate_name("crate", "match").is_err());
+        assert!(validate_name("any", "My Site").is_ok());
+        assert!(validate_name("any", "../escape").is_err());
+        assert!(validate_name("any", "a/b").is_err());
+        assert!(validate_relative_path("src/main.rs").is_ok());
+        assert!(validate_relative_path("../outside").is_err());
+        assert!(validate_relative_path("/abs").is_err());
+    }
+
+    #[test]
+    fn search_matches_tags_and_name() {
+        let templates = load_templates();
+        let egui = templates.iter().find(|t| t.id == "egui-starter").unwrap();
+        assert!(egui.matches_query("egui"));
+        assert!(egui.matches_query("desktop rust"));
+        assert!(!egui.matches_query("express"));
+        let express = templates.iter().find(|t| t.id == "express-api").unwrap();
+        assert!(express.matches_query("Express"));
     }
 
     #[test]

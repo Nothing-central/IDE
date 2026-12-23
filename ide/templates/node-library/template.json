@@ -1,0 +1,22 @@
+{
+  "id": "node-library",
+  "category": "Node",
+  "category_order": 30,
+  "order": 30,
+  "name": "Node Library (ESM)",
+  "description": "Reusable ESM library package with exports, a source module, and node:test tests.",
+  "icon": "node",
+  "tags": ["node", "library", "javascript", "esm"],
+  "default_project_name": "my-node-library",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A reusable ESM library" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "test", "script": "test" }
+  ]
+}

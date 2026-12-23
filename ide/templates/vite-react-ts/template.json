@@ -1,0 +1,24 @@
+{
+  "id": "vite-react-ts",
+  "category": "Web App",
+  "category_order": 20,
+  "order": 30,
+  "name": "Vite + React (TypeScript)",
+  "description": "Vite single-page app with React and TypeScript. Fast dev server and a production build with vite build.",
+  "icon": "react",
+  "tags": ["vite", "react", "typescript", "spa", "web"],
+  "default_project_name": "my-vite-react-ts",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A Vite + React app" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "build", "script": "build", "build": true },
+    { "name": "preview", "script": "preview", "url": true }
+  ]
+}

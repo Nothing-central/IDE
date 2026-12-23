@@ -1,0 +1,23 @@
+{
+  "id": "rust-lib",
+  "category": "Rust",
+  "category_order": 100,
+  "order": 30,
+  "name": "Rust Library",
+  "description": "Rust library crate with a documented module and unit tests.",
+  "icon": "rust",
+  "tags": ["rust", "cargo", "library"],
+  "default_project_name": "my-rust-lib",
+  "name_rule": "crate",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A Rust library" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": false,
+  "run_configs": [
+    { "name": "test", "program": "cargo", "args": ["test"] },
+    { "name": "build", "program": "cargo", "args": ["build"], "build": true }
+  ]
+}

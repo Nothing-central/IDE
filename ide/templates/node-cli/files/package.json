@@ -1,0 +1,15 @@
+{
+  "name": "{{name}}",
+  "version": "0.1.0",
+  "description": "{{description}}",
+  "author": "{{author}}",
+  "type": "module",
+  "bin": "bin/cli.js",
+  "exports": "./lib/greet.js",
+  "files": ["bin", "lib"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node bin/cli.js",
+    "test": "node --test"
+  }
+}

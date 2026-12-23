@@ -1,0 +1,20 @@
+{
+  "id": "static-site",
+  "category": "Web",
+  "category_order": 40,
+  "order": 10,
+  "name": "Static HTML/CSS/JS Site",
+  "description": "Plain HTML, CSS, and JavaScript site with no build step and no dependencies.",
+  "icon": "html",
+  "tags": ["html", "css", "javascript", "web"],
+  "default_project_name": "my-static-site",
+  "name_rule": "any",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A plain static website" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": false,
+  "run_configs": []
+}

@@ -1,0 +1,23 @@
+{
+  "id": "express-api",
+  "category": "Node",
+  "category_order": 30,
+  "order": 20,
+  "name": "Express API",
+  "description": "Small JSON API server built with Express. Includes health and greeting routes and a friendly 404 handler.",
+  "icon": "node",
+  "tags": ["node", "express", "api", "javascript", "esm"],
+  "default_project_name": "my-express-api",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A small Express JSON API" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "start", "script": "start", "url": true }
+  ]
+}

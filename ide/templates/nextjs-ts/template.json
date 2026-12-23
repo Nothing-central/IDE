@@ -1,0 +1,24 @@
+{
+  "id": "nextjs-ts",
+  "category": "Web App",
+  "category_order": 20,
+  "order": 10,
+  "name": "Next.js App Router (TypeScript)",
+  "description": "Next.js app with the App Router, TypeScript, and files written from this template. Dependencies install through the embedded nth.",
+  "icon": "next",
+  "tags": ["nextjs", "react", "typescript", "app-router", "web"],
+  "default_project_name": "my-next-app",
+  "name_rule": "npm",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "Next.js app with the App Router" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": true,
+  "run_configs": [
+    { "name": "dev", "script": "dev", "url": true },
+    { "name": "build", "script": "build", "build": true },
+    { "name": "start", "script": "start", "url": true }
+  ]
+}

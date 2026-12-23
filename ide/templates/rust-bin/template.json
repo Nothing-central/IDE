@@ -1,0 +1,23 @@
+{
+  "id": "rust-bin",
+  "category": "Rust",
+  "category_order": 100,
+  "order": 20,
+  "name": "Rust Binary",
+  "description": "Rust command-line binary with Cargo.toml written from this template. No external crates.",
+  "icon": "rust",
+  "tags": ["rust", "cargo", "cli"],
+  "default_project_name": "my-rust-bin",
+  "name_rule": "crate",
+  "variables": [
+    { "id": "description", "prompt": "Description", "default": "A Rust binary" },
+    { "id": "author", "prompt": "Author", "default": "" }
+  ],
+  "questions": [],
+  "post_create": ["git_init"],
+  "install": false,
+  "run_configs": [
+    { "name": "run", "program": "cargo", "args": ["run"] },
+    { "name": "build", "program": "cargo", "args": ["build"], "build": true }
+  ]
+}
