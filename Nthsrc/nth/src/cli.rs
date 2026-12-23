@@ -11,8 +11,11 @@
 //! `enableCompileCache()` warms V8's on-disk compile cache. There is no Rust
 //! counterpart and nothing observable to preserve, so it has no equivalent here.
 
+#[cfg(feature = "cli")]
 pub mod entry;
+#[cfg(feature = "cli")]
 pub mod exit_handler;
+#[cfg(feature = "cli")]
 pub mod update_notifier;
 pub mod validate_engines;
 

@@ -5,25 +5,43 @@ edition = "2021"
 description = "nth: an embeddable npm-compatible package manager for Rust, without a JavaScript runtime"
 license = "MIT"
 
+[features]
+# The command-line tool needs everything. Embedders that only use `nth::api`
+# (the IDE) turn this off: `default-features = false`. That drops the CLI
+# command modules and their crates from the build.
+default = ["cli"]
+cli = [
+    "dep:libnthversion",
+    "dep:libnthpack",
+    "dep:libnthgit",
+    "dep:libnthredact",
+    "dep:libnthchalk",
+    "dep:libnthabbrev",
+    "dep:libnthfetch",
+    "dep:libnthsemver",
+    "dep:libnthtar",
+    "dep:libnthssri",
+]
+
 [dependencies]
-libnthversion = { path = "../libnthversion" }
+libnthversion = { path = "../libnthversion", optional = true }
 libnthconfig = { path = "../libnthconfig" }
-libnthfetch = { path = "../libnthfetch" }
-libnthsemver = { path = "../libnthsemver" }
+libnthfetch = { path = "../libnthfetch", optional = true }
+libnthsemver = { path = "../libnthsemver", optional = true }
 libc = "0.2"
-libnthgit = { path = "../libnthgit" }
-libnthabbrev = { path = "../libnthabbrev" }
+libnthgit = { path = "../libnthgit", optional = true }
+libnthabbrev = { path = "../libnthabbrev", optional = true }
 libntharborist = { path = "../libntharborist" }
 libnthpackagejson = { path = "../libnthpackagejson" }
-libnthredact = { path = "../libnthredact" }
+libnthredact = { path = "../libnthredact", optional = true }
 libnthproclog = { path = "../libnthproclog" }
-libnthchalk = { path = "../libnthchalk" }
+libnthchalk = { path = "../libnthchalk", optional = true }
 libnthnpkgarg = { path = "../libnthnpkgarg" }
 libnthpacote = { path = "../libnthpacote" }
-libnthpack = { path = "../libnthpack" }
-libnthssri = { path = "../libnthssri" }
+libnthpack = { path = "../libnthpack", optional = true }
+libnthssri = { path = "../libnthssri", optional = true }
 libnthinstallchecks = { path = "../libnthinstallchecks" }
-libnthtar = { path = "../libnthtar" }
+libnthtar = { path = "../libnthtar", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["full"] }
@@ -31,3 +49,13 @@ tokio = { version = "1", features = ["full"] }
 [dev-dependencies]
 libnthtar = { path = "../libnthtar" }
 tempfile = "3"
+
+[[bin]]
+name = "nth"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "ntx"
+path = "src/bin/ntx.rs"
+required-features = ["cli"]

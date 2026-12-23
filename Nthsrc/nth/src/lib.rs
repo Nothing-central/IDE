@@ -9,6 +9,7 @@
 //! the npm JavaScript files and follow the same one-file-per-file convention.
 
 pub mod api;
+#[cfg(feature = "cli")]
 pub mod base_cmd;
 pub mod cli;
 
@@ -33,9 +34,12 @@ pub fn nth_version_string() -> String {
     format!("nth {VERSION} (npm-compat {NPM_COMPAT_VERSION})")
 }
 
+#[cfg(feature = "cli")]
 pub mod commands;
+#[cfg(feature = "cli")]
 pub mod npm;
 pub mod process;
+#[cfg(feature = "cli")]
 pub mod utils;
 
 pub use api::{
