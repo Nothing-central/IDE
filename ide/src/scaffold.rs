@@ -685,6 +685,7 @@ mod tests {
         if std::env::var("NTH_NETWORK_TESTS").as_deref() != Ok("1") {
             return;
         }
+        crate::git::test_support::isolate();
         use crate::templates::{load_templates, Answer};
         let cache = tempfile::tempdir().unwrap();
         std::env::set_var("XDG_CACHE_HOME", cache.path());

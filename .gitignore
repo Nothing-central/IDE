@@ -16,3 +16,6 @@ node_modules/
 .work/
 /vscode/
 /ide/assets/material-icons/.tmp/
+
+# Release packaging output (scripts/package-*.sh)
+/dist/
