@@ -27,9 +27,9 @@
 //! * `Error` throws for programmer misuse (`call config.load() before ...`,
 //!   double loading) are panics here, with the JS message text.
 
+use crate::definitions::definitions as global_definitions;
 use crate::definitions::index::flatten as flatten_definitions;
 use crate::definitions::Definitions;
-use crate::definitions::definitions as global_definitions;
 use crate::env_replace::env_replace;
 use crate::errors::{AuthProblem, ErrInvalidAuth};
 use crate::ini;
@@ -553,7 +553,7 @@ impl Config {
     /// `load()`
     pub fn load(&mut self) -> Result<(), ConfigError> {
         if self.loaded {
-            panic!("attempting to load npm config multiple times");
+            panic!("attempting to load nth config multiple times");
         }
 
         let trace = std::env::var_os("NTH_STARTUP_TRACE").is_some_and(|value| value == "1");
@@ -604,17 +604,21 @@ impl Config {
                     .unwrap_or_default(),
             ),
         );
-        if let Some(version) = read_package_version(&self.npm_path) {
-            // This does not have an actual definition because it is not user
-            // definable.
-            defaults.insert("npm-version".to_string(), Value::String(version));
-        }
+        // This does not have an actual definition because it is not user
+        // definable. nth has no npm package.json, so report the mirrored npm
+        // compatibility version.
+        defaults.insert(
+            "npm-version".to_string(),
+            Value::String(crate::NPM_COMPAT_VERSION.to_string()),
+        );
 
         self.load_object(defaults, "default", "default values", None);
 
         let layer = self.data.get_mut("default").expect("default layer");
         // `globalconfig` and `global-ignore-file` are getters until set
-        layer.lazy.insert("globalconfig".to_string(), Lazy::GlobalConfig);
+        layer
+            .lazy
+            .insert("globalconfig".to_string(), Lazy::GlobalConfig);
         layer
             .lazy
             .insert("global-ignore-file".to_string(), Lazy::GlobalIgnoreFile);
@@ -622,7 +626,11 @@ impl Config {
 
     /// `loadHome()`
     fn load_home(&mut self) {
-        let from_env = self.env.get("HOME").cloned().filter(|home| !home.is_empty());
+        let from_env = self
+            .env
+            .get("HOME")
+            .cloned()
+            .filter(|home| !home.is_empty());
         let home = from_env
             .or_else(|| std::env::var("USERPROFILE").ok())
             .unwrap_or_default();
@@ -752,7 +760,8 @@ impl Config {
                 let mut auth_problems = Vec::new();
 
                 for entry_where in CONF_TYPES {
-                    if entry_where == "default" || entry_where == "builtin" || entry_where == "cli" {
+                    if entry_where == "default" || entry_where == "builtin" || entry_where == "cli"
+                    {
                         continue;
                     }
                     valid = self.validate(Some(entry_where))? && valid;
@@ -795,7 +804,11 @@ impl Config {
                         }
                         for key in ["certfile", "keyfile"] {
                             if self.get_in(key, entry_where).truthy() {
-                                let pair = if key == "certfile" { "keyfile" } else { "certfile" };
+                                let pair = if key == "certfile" {
+                                    "keyfile"
+                                } else {
+                                    "certfile"
+                                };
                                 if !self.get_in(pair, entry_where).truthy() {
                                     auth_problems.push(AuthProblem::delete(key, entry_where));
                                 } else {
@@ -949,19 +962,15 @@ impl Config {
         if let Some(next) = next {
             self.queue_warning(
                 format!("unknown:{next}"),
-                vec![format!("\"{next}\" is being parsed as a normal command line argument.")],
+                vec![format!(
+                    "\"{next}\" is being parsed as a normal command line argument."
+                )],
             );
         }
     }
 
     /// `#loadObject(obj, where, source, er = null)`
-    fn load_object(
-        &mut self,
-        object: Map,
-        where_: &str,
-        source: &str,
-        error: Option<String>,
-    ) {
+    fn load_object(&mut self, object: Map, where_: &str, source: &str, error: Option<String>) {
         {
             let layer = self.data.get(where_).expect("config layer");
             if let Some(existing) = &layer.source {
@@ -1057,7 +1066,8 @@ impl Config {
             if base_key
                 .as_deref()
                 .map(|base| {
-                    self.definitions.contains(base) || self.nerf_darts.iter().any(|item| item == base)
+                    self.definitions.contains(base)
+                        || self.nerf_darts.iter().any(|item| item == base)
                 })
                 .unwrap_or(false)
             {
@@ -1071,15 +1081,11 @@ impl Config {
             base_key: base_key.clone(),
             source: source
                 .map(str::to_string)
-                .or_else(|| {
-                    self.data
-                        .get(where_)
-                        .and_then(|layer| layer.source.clone())
-                }),
+                .or_else(|| self.data.get(where_).and_then(|layer| layer.source.clone())),
         };
         self.unknown_configs.push(entry);
 
-        let hint = " See `npm help npmrc` for supported config options.";
+        let hint = " See `nth help npmrc` for supported config options.";
         if where_ == "publishConfig" {
             let name = if scoped {
                 base_key.clone().unwrap_or_default()
@@ -1087,9 +1093,9 @@ impl Config {
                 key.to_string()
             };
             let msg = if scoped {
-                format!("Unknown {where_} config \"{name}\" ({key}). This will stop working in the next major version of npm.{hint}")
+                format!("Unknown {where_} config \"{name}\" ({key}). This will stop working in the next major version of nth.{hint}")
             } else {
-                format!("Unknown {where_} config \"{key}\". This will stop working in the next major version of npm.{hint}")
+                format!("Unknown {where_} config \"{key}\". This will stop working in the next major version of nth.{hint}")
             };
             self.queue_warning(name, vec![msg]);
             return;
@@ -1102,9 +1108,9 @@ impl Config {
                 key.to_string()
             };
             let msg = if scoped {
-                format!("Unknown {where_} config \"{name}\" ({key}). This will error in a future major version of npm.{hint}")
+                format!("Unknown {where_} config \"{name}\" ({key}). This will error in a future major version of nth.{hint}")
             } else {
-                format!("Unknown {where_} config \"{key}\". This will error in a future major version of npm.{hint}")
+                format!("Unknown {where_} config \"{key}\". This will error in a future major version of nth.{hint}")
             };
             self.queue_warning(name, vec![msg]);
         }
@@ -1152,7 +1158,10 @@ impl Config {
 
     /// `#loadFile(file, type)`
     fn load_file(&mut self, file: &Path, where_: &str) {
-        log::silly(vec!["config".to_string(), format!("load:file:{}", file.display())]);
+        log::silly(vec![
+            "config".to_string(),
+            format!("load:file:{}", file.display()),
+        ]);
         match std::fs::read_to_string(file) {
             Ok(content) => {
                 let parsed = ini::parse(&content);
@@ -1194,9 +1203,11 @@ impl Config {
         self.load_local_prefix();
 
         if self.local_package.is_none() {
-            self.local_package = Some(self.local_prefix.as_ref().map_or(false, |prefix| {
-                file_exists(prefix.join("package.json"))
-            }));
+            self.local_package = Some(
+                self.local_prefix
+                    .as_ref()
+                    .map_or(false, |prefix| file_exists(prefix.join("package.json"))),
+            );
         }
 
         if self.effective_get("global").truthy()
@@ -1325,15 +1336,28 @@ impl Config {
     /// `clearCredentialsByURI(uri, level = 'user')`
     pub fn clear_credentials_by_uri(&mut self, uri: &str, level: &str) {
         let nerfed = nerf_dart(uri).unwrap_or_default();
-        let default_registry = nerf_dart(&self.effective_get("registry").js_string())
-            .unwrap_or_default();
+        let default_registry =
+            nerf_dart(&self.effective_get("registry").js_string()).unwrap_or_default();
         if default_registry == nerfed {
-            for key in ["-authtoken", "_authToken", "_authtoken", "_auth", "_password", "username"] {
+            for key in [
+                "-authtoken",
+                "_authToken",
+                "_authtoken",
+                "_auth",
+                "_password",
+                "username",
+            ] {
                 self.delete(key, level);
             }
         }
         for key in [
-            "_authToken", "_auth", "_password", "username", "email", "certfile", "keyfile",
+            "_authToken",
+            "_auth",
+            "_password",
+            "username",
+            "email",
+            "certfile",
+            "keyfile",
         ] {
             self.delete(&format!("{nerfed}:{key}"), level);
         }
@@ -1433,8 +1457,8 @@ impl Config {
         let password = self.effective_get(&format!("{nerfed}:_password"));
         if username.truthy() && password.truthy() {
             credentials.insert("username".to_string(), username.clone());
-            let decoded = String::from_utf8_lossy(&base64_decode(&password.js_string()))
-                .into_owned();
+            let decoded =
+                String::from_utf8_lossy(&base64_decode(&password.js_string())).into_owned();
             credentials.insert("password".to_string(), Value::String(decoded.clone()));
             let auth = format!("{}:{}", username.js_string(), decoded);
             credentials.insert(
@@ -1446,8 +1470,7 @@ impl Config {
 
         let auth = self.effective_get(&format!("{nerfed}:_auth"));
         if auth.truthy() {
-            let decoded =
-                String::from_utf8_lossy(&base64_decode(&auth.js_string())).into_owned();
+            let decoded = String::from_utf8_lossy(&base64_decode(&auth.js_string())).into_owned();
             let mut parts = decoded.split(':');
             credentials.insert(
                 "username".to_string(),
@@ -1529,16 +1552,6 @@ fn dir_exists(path: impl AsRef<Path>) -> bool {
     std::fs::metadata(path)
         .map(|metadata| metadata.is_dir())
         .unwrap_or(false)
-}
-
-/// `require(join(npmPath, 'package.json')).version`
-fn read_package_version(npm_path: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(npm_path.join("package.json")).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&content).ok()?;
-    parsed
-        .get("version")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
 }
 
 fn base64_encode(bytes: &[u8]) -> String {

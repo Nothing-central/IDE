@@ -9,12 +9,32 @@ use std::process::Command;
 
 fn cli_root() -> PathBuf {
     if let Ok(dir) = std::env::var("NTH_NPM_CLI_DIR") {
-        return PathBuf::from(dir);
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
     }
     // Nthsrc/libnthignorewalk -> Nthsrc -> IDE
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../cli-latest/cli-latest")
         .to_path_buf()
+}
+
+fn npm_package_path() -> Option<PathBuf> {
+    let package = cli_root().join("node_modules/npm-packlist/node_modules/ignore-walk");
+    if package.exists() {
+        return Some(package);
+    }
+    if std::env::var_os("NTH_NPM_CLI_DIR").is_some() {
+        return None;
+    }
+    // Try the npm on PATH: `<npm root -g>/npm/node_modules/...`.
+    let output = Command::new("npm").args(["root", "-g"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let candidate = Path::new(&root).join("npm/node_modules/npm-packlist/node_modules/ignore-walk");
+    candidate.exists().then_some(candidate)
 }
 
 fn node_walk(package: &Path, root: &Path) -> Option<Vec<String>> {
@@ -46,9 +66,19 @@ fn write(root: &Path, relative: &str, content: &str) {
 
 #[test]
 fn matches_real_ignore_walk() {
-    let package = cli_root().join("node_modules/npm-packlist/node_modules/ignore-walk");
-    if !package.exists() || Command::new("node").arg("--version").output().is_err() {
-        eprintln!("skipping parity test: {} or node is missing", package.display());
+    let node_ok = Command::new("node").arg("--version").output().is_ok();
+    let Some(package) = npm_package_path() else {
+        if node_ok {
+            eprintln!(
+                "skipping parity test: no ignore-walk package from NTH_NPM_CLI_DIR or npm on PATH"
+            );
+            return;
+        }
+        eprintln!("skipping parity test: node is missing (and no NTH_NPM_CLI_DIR/npm)");
+        return;
+    };
+    if !node_ok {
+        eprintln!("skipping parity test: node is missing");
         return;
     }
 

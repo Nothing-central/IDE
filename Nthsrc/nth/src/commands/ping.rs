@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 pub const COMMAND: BaseCommand = BaseCommand {
     name: "ping",
-    description: "Ping npm registry",
+    description: "Ping the configured registry",
     usage: &[""],
     params: &["registry"],
     skip_config_validation: false,

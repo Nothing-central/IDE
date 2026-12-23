@@ -27,7 +27,8 @@ types, the npm option mapping and the test contract.
 ## What works today
 
 ```sh
-cargo run -p nth -- --version     # prints the npm version it ports (12.2.3)
+cargo run -p nth -- --version     # nth 0.3.0 (npm-compatible with 12.x behavior)
+cargo run -p nth -- cache         # show nth's cache path and size
 cargo run -p nth -- prefix
 cargo run -p nth -- config list
 cargo run -p nth -- ping
@@ -51,6 +52,7 @@ ntx --no-install some-bin         # fail instead of downloading
 
 Ported commands:
 
+- `cache` — show the nth cache directory and its size (`nth cache` / `nth cache info`)
 - `config` — `set`, `get`, `delete`, `list`, `edit`, `fix`
 - `exec` — the `npx` command, also reachable as `nth x` and the `ntx` binary
 - `install` — local projects: `install`, `install <spec>`, `--dry-run`,
@@ -68,8 +70,16 @@ module is not written yet.
 
 ## Installed store and read-only files
 
-`nth` keeps an extracted package store under the cache directory (by default
-`$HOME/.npm/_nth_store/`). For packages without install scripts, files in
+`nth` keeps an extracted package store under its own cache directory. The
+default cache is `$XDG_CACHE_HOME/nth` when `XDG_CACHE_HOME` is set and
+non-empty, else `~/.cache/nth` on POSIX systems (Windows:
+`%LOCALAPPDATA%\nth`). `nth` does not write into `~/.npm` by default. Run
+`nth cache` to print the active cache path and its size. Old nth data in
+`~/.npm` is not used and can be removed by hand.
+
+`nth` still reads `.npmrc`, `NPM_CONFIG_*` environment variables and honors
+`cache=`, `--cache` and `npm_config_cache` when set. For packages without
+install scripts, files in
 `node_modules` are read-only hardlinks to store files. An in-place edit of such
 a file fails with `EACCES` (Permission denied on Windows); an atomic editor
 save replaces only the `node_modules` path and leaves the store unchanged.
@@ -89,7 +99,8 @@ and one notice is printed. `NTH_PROCESS_VERSION` (or `NTH_NODE_VERSION`)
 overrides the detected version.
 
 The detected version is cached in nth's own cache directory
-(`$npm_config_cache` or `~/.npm`, file `_nth_node_version`) with the resolved
+(`$npm_config_cache` or `$XDG_CACHE_HOME/nth` / `~/.cache/nth`, file
+`_nth_node_version`) with the resolved
 `node` path, file size and modification time. A changed `node` executable
 invalidates the record and runs detection again. This avoids paying the
 `node --version` process startup cost on every nth run.
@@ -126,6 +137,8 @@ version check sees `v0.0.0` and prints a warning.
 - `api.md` — the API specification and test contract
 - `CONTRIBUTING.md` — the rules for the port
 - `LICENSE` — MIT, with the npm attribution note
+- `THIRD_PARTY_NOTICES.md` — per-crate upstream projects, licenses and copyright lines
+- `licenses/` — verbatim upstream license texts that were found
 - `libnth*` — ports of npm packages (`libnpm<x>` -> `libnth<x>`)
 - `libnthtar` — tar create and extract, built on the Rust `tar` and `flate2`
   crates because node-tar is not ported
@@ -152,9 +165,21 @@ packages only, plus one parity test that compares the lockfile with the real
 npm CLI.
 
 Some tests compare the Rust port with the real npm package through Node. They
-use the npm CLI source in `../cli-latest/cli-latest`, and they skip themselves
-when that tree or Node is missing. `NTH_NPM_CLI_DIR` can point at another npm
-checkout.
+use the npm CLI source in `../cli-latest/cli-latest` or the `npm` on `PATH`,
+and they skip themselves with a clear message when no real npm CLI is
+available. `NTH_NPM_CLI_DIR` can point at another npm checkout. `nth` itself
+never delegates install work to npm; Node.js and npm are optional for running
+`nth`, apart from lifecycle scripts (which run through the configured shell)
+and the optional `node --version` check.
+
+## NOTICE
+
+`nth` is an independent Rust implementation that mirrors npm behavior. It is
+not affiliated with npm, Inc., and it does not use the npm name or logo as
+its own branding. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for
+the upstream packages, licenses and copyright lines, and [`licenses/`](licenses/)
+for the license texts that were found. The top-level `LICENSE` file stays the
+nth MIT license.
 
 ## Conventions
 

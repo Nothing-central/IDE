@@ -18,8 +18,7 @@ pub type Manifest = Map<String, Value>;
 /// Singleflight cell for a packument fetch, keyed by registry + full/corgi.
 pub type PackumentFlight =
     std::sync::Arc<tokio::sync::OnceCell<std::result::Result<std::sync::Arc<Value>, String>>>;
-pub type PackumentFlights =
-    std::sync::Arc<std::sync::Mutex<HashMap<String, PackumentFlight>>>;
+pub type PackumentFlights = std::sync::Arc<std::sync::Mutex<HashMap<String, PackumentFlight>>>;
 /// In-memory cache of selected manifests for the duration of one install.
 pub type ManifestMemCache = std::sync::Arc<std::sync::Mutex<HashMap<String, Manifest>>>;
 
@@ -99,12 +98,30 @@ pub struct Opts {
     pub store_copy: bool,
 }
 
+/// nth's own cache root: `$XDG_CACHE_HOME/nth` when set, else
+/// `~/.cache/nth` on Unix and `%LOCALAPPDATA%\nth` on Windows.
+fn default_cache_root() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("nth");
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+            return PathBuf::from(local).join("nth");
+        }
+        return home.join(".nth");
+    }
+    home.join(".cache").join("nth")
+}
+
 impl Default for Opts {
     fn default() -> Self {
-        let cache = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".npm/_cacache");
+        let cache = default_cache_root();
         Self {
             where_: None,
             cache,

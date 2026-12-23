@@ -78,7 +78,7 @@ impl ErrInvalidAuth {
             })
             .collect();
         message.push_str(&parts.join(", "));
-        message.push_str("\nPlease run `npm config fix` to repair your configuration.`");
+        message.push_str("\nPlease run `nth config fix` to repair your configuration.`");
         ErrInvalidAuth { message, problems }
     }
 }
@@ -105,7 +105,7 @@ mod tests {
             err.message,
             "Invalid auth configuration found: `_authtoken` is not allowed in user config, \
              `_auth` must be renamed to `//registry.npmjs.org/:_auth` in global config\n\
-             Please run `npm config fix` to repair your configuration.`"
+             Please run `nth config fix` to repair your configuration.`"
         );
     }
 }

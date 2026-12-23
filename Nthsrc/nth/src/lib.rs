@@ -12,10 +12,25 @@ pub mod api;
 pub mod base_cmd;
 pub mod cli;
 
+/// The nth release version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The npm release whose behavior this port follows.
+pub const NPM_COMPAT_VERSION: &str = libnthconfig::NPM_COMPAT_VERSION;
+
+/// The `--version` line: nth's own version plus the npm behavior series.
+pub fn version_string() -> String {
+    let major = NPM_COMPAT_VERSION
+        .split('.')
+        .next()
+        .unwrap_or(NPM_COMPAT_VERSION);
+    format!("nth {VERSION} (npm-compatible with {major}.x behavior)")
+}
+
 /// Version string used in cache keys: the nth crate version plus the npm
-/// version this port follows.
+/// compatibility version this port follows.
 pub fn nth_version_string() -> String {
-    format!("nth {} (npm {})", env!("CARGO_PKG_VERSION"), crate::npm::VERSION)
+    format!("nth {VERSION} (npm-compat {NPM_COMPAT_VERSION})")
 }
 
 pub mod commands;

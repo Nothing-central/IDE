@@ -41,9 +41,10 @@ pub async fn update_notifier(npm: &mut Npm) -> Option<String> {
     let flat = npm.flat_options();
     if flat.get("global").and_then(|v| v.as_bool()) == Some(true)
         && matches!(npm.command(), Some("install") | Some("update"))
-        && npm.argv.iter().any(|arg| {
-            arg == "npm" || arg.starts_with("npm@")
-        })
+        && npm
+            .argv
+            .iter()
+            .any(|arg| arg == "npm" || arg.starts_with("npm@"))
     {
         return None;
     }
@@ -52,8 +53,8 @@ pub async fn update_notifier(npm: &mut Npm) -> Option<String> {
         return None;
     }
 
-    // The throttle: JS stats `<cache>/../_update-notifier-last-checked`.
-    let file = npm.cache().join("..").join("_update-notifier-last-checked");
+    // Keep the throttle file inside nth's own cache directory.
+    let file = last_checked_file(&npm.cache());
     let last_checked = std::fs::metadata(&file)
         .and_then(|m| m.modified())
         .ok()
@@ -73,7 +74,7 @@ pub async fn update_notifier(npm: &mut Npm) -> Option<String> {
 
 /// `lastCheckedFile(npm)` — exposed for the future port and for tests.
 pub fn last_checked_file(cache: &std::path::Path) -> std::path::PathBuf {
-    cache.join("..").join("_update-notifier-last-checked")
+    cache.join("_update-notifier-last-checked")
 }
 
 /// Only used to make the JS `Date` arithmetic explicit; kept private.

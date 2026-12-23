@@ -59,7 +59,9 @@ impl Definitions {
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|definition| definition.key.as_str())
+        self.entries
+            .iter()
+            .map(|definition| definition.key.as_str())
     }
 }
 
@@ -154,16 +156,21 @@ fn default_shell() -> String {
 }
 
 fn default_cache() -> String {
-    let root = if is_windows() {
-        match std::env::var("LOCALAPPDATA") {
-            Ok(value) if !value.is_empty() => value,
-            _ => "~".to_string(),
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+        let xdg = xdg.trim_end_matches(['/', '\\']);
+        if !xdg.is_empty() {
+            return format!("{xdg}/nth");
         }
-    } else {
-        "~".to_string()
-    };
-    let extra = if is_windows() { "npm-cache" } else { ".npm" };
-    format!("{root}/{extra}")
+    }
+    if is_windows() {
+        match std::env::var("LOCALAPPDATA") {
+            Ok(value) if !value.is_empty() => {
+                return format!("{}/nth", value.trim_end_matches(['/', '\\']))
+            }
+            _ => return "~/.nth".to_string(),
+        }
+    }
+    "~/.cache/nth".to_string()
 }
 
 fn default_color() -> bool {
@@ -207,7 +214,10 @@ fn ci_name() -> Option<String> {
             return Some(name.to_string());
         }
     }
-    if std::env::var("CI").map(|value| value != "false").unwrap_or(false) {
+    if std::env::var("CI")
+        .map(|value| value != "false")
+        .unwrap_or(false)
+    {
         return Some("ci".to_string());
     }
     None
@@ -261,7 +271,7 @@ fn default_unicode() -> bool {
 }
 
 fn user_agent_template() -> String {
-    "npm/{npm-version} node/{node-version} {platform} {arch} workspaces/{workspaces} {ci}"
+    "nth/{nth-version} (npm-compat {npm-version}) node/{node-version} {platform} {arch} workspaces/{workspaces} {ci}"
         .to_string()
 }
 
@@ -531,7 +541,9 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             retry_object(flat).insert("minTimeout".to_string(), value);
         }
         "fetch-timeout" => {
-            let value = get(object, "fetch-timeout").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "fetch-timeout")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             put(flat, "timeout", value);
         }
         "global" => {
@@ -547,7 +559,9 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             }
         }
         "ignore-scripts" => {
-            let value = get(object, "ignore-scripts").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "ignore-scripts")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             let enabled = value.truthy();
             put(flat, "ignoreScripts", value);
             if enabled {
@@ -735,7 +749,9 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             let prefix = if as_bool(object, "save-exact") {
                 Value::str("")
             } else {
-                get(object, "save-prefix").cloned().unwrap_or(Value::Undefined)
+                get(object, "save-prefix")
+                    .cloned()
+                    .unwrap_or(Value::Undefined)
             };
             put(flat, "savePrefix", prefix.clone());
             object.insert("save-prefix".to_string(), prefix);
@@ -761,11 +777,17 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             put(flat, "projectScope", scope);
         }
         "script-shell" => {
-            let value = get(object, "script-shell").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "script-shell")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             put(
                 flat,
                 "scriptShell",
-                if value.truthy() { value } else { Value::Undefined },
+                if value.truthy() {
+                    value
+                } else {
+                    Value::Undefined
+                },
             );
         }
         "searchexclude" => {
@@ -775,7 +797,9 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             search_object(flat, true).insert("exclude".to_string(), value);
         }
         "searchlimit" => {
-            let value = get(object, "searchlimit").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "searchlimit")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             search_object(flat, false).insert("limit".to_string(), value);
         }
         "searchopts" => {
@@ -784,11 +808,15 @@ fn flatten_custom(key: &str, object: &mut Map, flat: &mut Map) {
             search_object(flat, true).insert("opts".to_string(), Value::Object(parsed));
         }
         "searchstaleness" => {
-            let value = get(object, "searchstaleness").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "searchstaleness")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             search_object(flat, true).insert("staleness".to_string(), value);
         }
         "strict-ssl" => {
-            let value = get(object, "strict-ssl").cloned().unwrap_or(Value::Undefined);
+            let value = get(object, "strict-ssl")
+                .cloned()
+                .unwrap_or(Value::Undefined);
             put(flat, "strictSSL", value);
         }
         "tag" => {
@@ -917,7 +945,8 @@ fn parse_int(value: &str) -> Option<f64> {
 /// `user-agent` flatten (also called by `workspace`/`workspaces`).
 fn flatten_user_agent(object: &mut Map, flat: &mut Map) {
     let value = as_string(object, "user-agent").unwrap_or_default();
-    let ci_name = ci_name().map(|name| name.to_lowercase().split(' ').collect::<Vec<_>>().join("-"));
+    let ci_name =
+        ci_name().map(|name| name.to_lowercase().split(' ').collect::<Vec<_>>().join("-"));
     let sub = sub_ci_name();
     let ci = match &ci_name {
         Some(name) => match sub {
@@ -935,10 +964,13 @@ fn flatten_user_agent(object: &mut Map, flat: &mut Map) {
 
     let mut user_agent = value;
     user_agent = replace_token(&user_agent, "{node-version}", &node_version());
+    user_agent = replace_token(&user_agent, "{nth-version}", crate::NTH_VERSION);
     user_agent = replace_token(
         &user_agent,
         "{npm-version}",
-        &get(object, "npm-version").map(Value::js_string).unwrap_or_else(|| "undefined".to_string()),
+        &get(object, "npm-version")
+            .map(Value::js_string)
+            .unwrap_or_else(|| crate::NPM_COMPAT_VERSION.to_string()),
     );
     user_agent = replace_token(&user_agent, "{platform}", process_platform());
     user_agent = replace_token(&user_agent, "{arch}", process_arch());
@@ -1074,9 +1106,6 @@ mod tests {
 
     #[test]
     fn token_replacement_is_case_insensitive_and_global() {
-        assert_eq!(
-            replace_token("{CI}-{ci}", "{ci}", "x"),
-            "x-x"
-        );
+        assert_eq!(replace_token("{CI}-{ci}", "{ci}", "x"), "x-x");
     }
 }

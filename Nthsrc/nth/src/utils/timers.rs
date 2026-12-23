@@ -13,7 +13,7 @@ use libnthproclog::{log, time, Emission, Event};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-const INITIAL_TIMER: &str = "npm";
+const INITIAL_TIMER: &str = "nth";
 
 #[derive(Debug, Default)]
 struct State {
@@ -127,7 +127,7 @@ impl Timers {
 
         for (name, timer) in &unfinished {
             log::silly(vec![
-                "unfinished npm timer".to_string(),
+                "unfinished nth timer".to_string(),
                 name.clone(),
                 timer.to_string(),
             ]);

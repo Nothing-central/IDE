@@ -62,12 +62,15 @@ fn rm_removes_a_package_from_the_project() {
 
     let output = run(&["rm", "local-pkg"], dir.path());
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    assert!(stdout(&output).contains("removed 1 package"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("removed 1 package"),
+        "{}",
+        stdout(&output)
+    );
 
-    let manifest: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("package.json")).unwrap(),
-    )
-    .unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("package.json")).unwrap())
+            .unwrap();
     assert!(manifest.get("dependencies").is_none(), "{manifest}");
     assert!(!dir.path().join("node_modules/local-pkg").exists());
 
@@ -86,12 +89,15 @@ fn uninstall_removes_a_package_from_the_project() {
 
     let output = run(&["uninstall", "local-pkg"], dir.path());
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    assert!(stdout(&output).contains("removed 1 package"), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("removed 1 package"),
+        "{}",
+        stdout(&output)
+    );
 
-    let manifest: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("package.json")).unwrap(),
-    )
-    .unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("package.json")).unwrap())
+            .unwrap();
     assert!(manifest.get("dependencies").is_none(), "{manifest}");
     assert!(!dir.path().join("node_modules/local-pkg").exists());
 }
@@ -146,7 +152,10 @@ fn ported_commands_run() {
 
     let output = run(&["--version"], dir.path());
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "12.2.3");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "nth 0.3.0 (npm-compatible with 12.x behavior)"
+    );
 }
 
 #[test]

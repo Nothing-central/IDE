@@ -23,7 +23,7 @@ use std::process::Command;
 
 pub const COMMAND: BaseCommand = BaseCommand {
     name: "exec",
-    description: "Run a command from a local or remote npm package",
+    description: "Run a command from a local or remote package",
     usage: &[
         "-- <pkg>[@<version>] [args...]",
         "--package=<pkg>[@<version>] -- <cmd> [args...]",
@@ -216,8 +216,11 @@ async fn install(dir: &Path, packages: &[String], npm: &mut Npm) -> Result<(), N
     std::fs::create_dir_all(dir).map_err(|error| NpmError::general(error.to_string()))?;
     let manifest = dir.join("package.json");
     if !manifest.exists() {
-        std::fs::write(&manifest, r#"{"name":"npx","version":"0.0.0","private":true}"#)
-            .map_err(|error| NpmError::general(error.to_string()))?;
+        std::fs::write(
+            &manifest,
+            r#"{"name":"npx","version":"0.0.0","private":true}"#,
+        )
+        .map_err(|error| NpmError::general(error.to_string()))?;
     }
 
     let fetch = npm.fetch_options();
@@ -324,12 +327,7 @@ fn project_bin(where_: &Path, name: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-fn run_bin(
-    bin: &Path,
-    args: &[String],
-    dirs: &[PathBuf],
-    cwd: &Path,
-) -> Result<(), NpmError> {
+fn run_bin(bin: &Path, args: &[String], dirs: &[PathBuf], cwd: &Path) -> Result<(), NpmError> {
     let extension = bin
         .extension()
         .and_then(|ext| ext.to_str())
@@ -446,8 +444,8 @@ mod tests {
         .unwrap();
         assert!(prompt.contains("Ok to proceed? (y)"), "prompt: {prompt}");
 
-        let error = confirm_install_with(&packages(), None, true, |_| Ok("n\n".to_string()))
-            .unwrap_err();
+        let error =
+            confirm_install_with(&packages(), None, true, |_| Ok("n\n".to_string())).unwrap_err();
         assert_eq!(error.message, "canceled");
     }
 }

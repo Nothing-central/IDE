@@ -18,8 +18,8 @@ use crate::process::Process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 
-/// `package.json` `version`.
-pub const NPM_VERSION: &str = "12.2.3";
+/// The npm release whose behavior this port follows (`cli-latest` version).
+pub const NPM_COMPAT_VERSION: &str = crate::NPM_COMPAT_VERSION;
 /// `package.json` `engines.node`.
 pub const NODE_ENGINES: &str = "^22.22.2 || ^24.15.0 || >=26.0.0";
 
@@ -86,14 +86,15 @@ pub fn warn_missing_node_once() {
 /// `cli/entry` (that module is not ported yet).
 pub fn validate<R>(process: &Process, get_cli: impl FnOnce(&ValidateEngines) -> R) -> R {
     let node = process.version.clone();
-    let npm = format!("v{NPM_VERSION}");
+    let npm = format!("v{NPM_COMPAT_VERSION}");
     let engines = NODE_ENGINES.to_string();
+    let nth = crate::VERSION;
 
     let unsupported_message = format!(
-        "npm {npm} does not support Node.js {node}. This version of npm supports the following node versions: `{engines}`. You can find the latest version at https://nodejs.org/."
+        "nth {nth} (npm-compat {npm}) does not support Node.js {node}. This version of nth supports the following node versions: `{engines}`. You can find the latest version at https://nodejs.org/."
     );
     let broken_message = format!(
-        "ERROR: npm {npm} is known not to run on Node.js {node}.  This version of npm supports the following node versions: `{engines}`. You can find the latest version at https://nodejs.org/."
+        "ERROR: nth {nth} (npm-compat {npm}) is known not to run on Node.js {node}.  This version of nth supports the following node versions: `{engines}`. You can find the latest version at https://nodejs.org/."
     );
 
     let engines = ValidateEngines {

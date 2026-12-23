@@ -23,6 +23,11 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+/// The nth release version (must match `nth/Cargo.toml`).
+pub const NTH_VERSION: &str = "0.3.0";
+/// The npm release whose behavior this port follows.
+pub const NPM_COMPAT_VERSION: &str = "12.2.3";
+
 #[derive(Debug, Clone)]
 pub struct DefaultOpts {
     /// `maxSockets: 12`
@@ -44,50 +49,17 @@ pub struct DefaultOpts {
     pub user_agent: String,
 }
 
-/// JS `process.arch` spelling for the current target.
-/// FLAG: only the common targets are mapped; anything else passes Rust's
-/// `ARCH` string through unchanged.
-fn node_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        "x86" => "ia32",
-        "powerpc64" => "ppc64",
-        "powerpc" => "ppc",
-        other => other,
-    }
-}
-
-/// JS `process.platform` spelling for the current target.
-/// FLAG: only the common targets are mapped; anything else passes Rust's
-/// `OS` string through unchanged.
-fn node_platform() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        "solaris" => "sunos",
-        other => other,
-    }
-}
-
-/// JS: `${pkg.name}@${pkg.version}/node@${process.version}+${process.arch} (${process.platform})`
-///
-/// STRUCTURAL DIFFERENCE, FLAG: there is no Node here, so `node@<version>`
-/// cannot be reproduced. It becomes `rust`, with no runtime version
-/// (std offers no way to read the rustc version at runtime without a build
-/// script). `pkg.name` / `pkg.version` come from THIS crate's Cargo metadata,
-/// not npm-registry-fetch's package.json, so the string starts with
-/// `libnthfetch@<ver>` rather than `npm-registry-fetch@<ver>`.
-///
-/// Registries that sniff the UA for `npm/` will not recognize it. Say the
-/// word if you want a different UA string.
+/// The fallback User-Agent when no config-provided user agent is passed:
+/// `nth/<nth version> (npm-compat <npm compat version>) node/<node version>`.
 fn user_agent() -> String {
+    let node = std::env::var("NTH_PROCESS_VERSION")
+        .or_else(|_| std::env::var("NTH_NODE_VERSION"))
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
     format!(
-        "{}@{}/rust+{} ({})",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION"),
-        node_arch(),
-        node_platform(),
+        "nth/{} (npm-compat {}) node/{node}",
+        NTH_VERSION, NPM_COMPAT_VERSION,
     )
 }
 
@@ -122,8 +94,7 @@ mod tests {
     #[test]
     fn user_agent_shape() {
         let ua = default_opts().user_agent.as_str();
-        assert!(ua.starts_with("libnthfetch@"));
-        assert!(ua.contains("/rust+"));
-        assert!(ua.ends_with(')'));
+        assert!(ua.starts_with("nth/"));
+        assert!(ua.contains(" (npm-compat 12.2.3) node/"));
     }
 }

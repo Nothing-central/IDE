@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 pub const COMMAND: BaseCommand = BaseCommand {
     name: "config",
-    description: "Manage the npm configuration files",
+    description: "Manage the nth configuration files",
     usage: &[
         "set <key>=<value> [<key>=<value> ...]",
         "get [<key> [<key> ...]]",
@@ -149,7 +149,7 @@ fn set(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
         let Some(definition) = definitions.get(&base_key) else {
             if !DefinitionSet::nerf_darts().contains(&base_key.as_str()) {
                 return Err(NpmError::general(format!(
-                    "`{base_key}` is not a valid npm option"
+                    "`{base_key}` is not a valid nth option"
                 )));
             }
             continue;
@@ -267,7 +267,7 @@ fn edit(npm: &mut Npm) -> Result<(), NpmError> {
     let data_sorted = sorted.join("\n").trim().to_string();
 
     let tmp_data = format!(
-        ";;;;\n; npm {where_}config file: {}\n; this is a simple ini-formatted file\n; lines that start with semi-colons are comments\n; run `npm help 7 config` for documentation of the various options\n;\n; Configs like `@scope:registry` map a scope to a given registry url.\n;\n; Configs like `//<hostname>/:_authToken` are auth that is restricted\n; to the registry host specified.\n\n{data_sorted}\n\n;;;;\n; all available options shown below with default values\n;;;;\n\n{def_data}\n",
+        ";;;;\n; nth {where_}config file: {}\n; this is a simple ini-formatted file\n; lines that start with semi-colons are comments\n; run `nth help 7 config` for documentation of the various options\n;\n; Configs like `@scope:registry` map a scope to a given registry url.\n;\n; Configs like `//<hostname>/:_authToken` are auth that is restricted\n; to the registry host specified.\n\n{data_sorted}\n\n;;;;\n; all available options shown below with default values\n;;;;\n\n{def_data}\n",
         file.display()
     )
     .replace('\n', "\n");
@@ -417,10 +417,10 @@ fn list(npm: &mut Npm) -> Result<(), NpmError> {
             libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into())
         ));
         msg.push(format!(
-            "; npm local prefix = {}",
+            "; nth local prefix = {}",
             npm.local_prefix().display()
         ));
-        msg.push(format!("; npm version = {}", npm.version()));
+        msg.push(format!("; nth version = {}", npm.version()));
         msg.push(format!(
             "; cwd = {}",
             std::env::current_dir()
@@ -431,7 +431,7 @@ fn list(npm: &mut Npm) -> Result<(), NpmError> {
             "; HOME = {}",
             std::env::var("HOME").unwrap_or_default()
         ));
-        msg.push("; Run `npm config ls -l` to show all defaults.".to_string());
+        msg.push("; Run `nth config ls -l` to show all defaults.".to_string());
         msg.push(String::new());
     }
     // FLAG: publishConfig section omitted (needs @npmcli/package-json).

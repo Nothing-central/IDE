@@ -8,7 +8,8 @@
 //!
 //! `node --version` costs 150-200 ms per spawn on some systems, which would be
 //! paid on every nth invocation. The detected version is cached in nth's own
-//! cache directory (`$npm_config_cache` or `~/.npm`, file `_nth_node_version`)
+//! cache directory (`$npm_config_cache` or `$XDG_CACHE_HOME/nth` /
+//! `~/.cache/nth`, file `_nth_node_version`)
 //! together with the resolved `node` path, its size and mtime. Any change to
 //! the executable invalidates the record and re-runs detection. Only the
 //! version string is stored; no package or store cache is read or written.
@@ -37,17 +38,15 @@ pub fn valid_node_version(value: &str) -> bool {
     };
     let core = rest.split(['-', '+']).next().unwrap_or("");
     let mut parts = core.split('.');
-    let (Some(major), Some(minor), Some(patch)) =
-        (parts.next(), parts.next(), parts.next())
-    else {
+    let (Some(major), Some(minor), Some(patch)) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
     if parts.next().is_some() {
         return false;
     }
-    [major, minor, patch].iter().all(|part| {
-        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
-    })
+    [major, minor, patch]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn parse_output(bytes: &[u8]) -> Option<String> {
@@ -75,14 +74,24 @@ fn cache_root() -> Option<PathBuf> {
     if let Some(cache) = nonempty_env("npm_config_cache") {
         return Some(expand_tilde(&cache));
     }
+    if let Some(xdg) = nonempty_env("XDG_CACHE_HOME") {
+        return Some(expand_tilde(&xdg).join("nth"));
+    }
+    if cfg!(windows) {
+        if let Some(local) = nonempty_env("LOCALAPPDATA") {
+            return Some(PathBuf::from(local).join("nth"));
+        }
+    }
     let home = nonempty_env("HOME")?;
-    Some(expand_tilde(&home).join(if cfg!(windows) { "npm-cache" } else { ".npm" }))
+    Some(expand_tilde(&home).join(if cfg!(windows) { ".nth" } else { ".cache/nth" }))
 }
 
 fn expand_tilde(value: &str) -> PathBuf {
     if value == "~" || value.starts_with("~/") || value.starts_with("~\\") {
         if let Some(home) = nonempty_env("HOME") {
-            let rest = value.trim_start_matches('~').trim_start_matches(['/', '\\']);
+            let rest = value
+                .trim_start_matches('~')
+                .trim_start_matches(['/', '\\']);
             return PathBuf::from(home).join(rest);
         }
     }
@@ -204,10 +213,8 @@ mod tests {
 
     #[test]
     fn cached_version_requires_same_node_identity() {
-        let dir = std::env::temp_dir().join(format!(
-            "nth-node-version-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nth-node-version-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let node = NodeIdentity {
@@ -218,10 +225,7 @@ mod tests {
         };
         write_cached(&dir, &node, "v22.12.0");
         assert_eq!(read_cached(&dir, &node), Some("v22.12.0".to_string()));
-        let other = NodeIdentity {
-            size: 101,
-            ..node
-        };
+        let other = NodeIdentity { size: 101, ..node };
         assert_eq!(read_cached(&dir, &other), None);
         let other_path = NodeIdentity {
             path: "/opt/node".to_string(),

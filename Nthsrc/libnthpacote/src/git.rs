@@ -435,6 +435,28 @@ async fn clone_hosted(
     }
 }
 
+/// Locate the nth binary used to prepare git dependencies. Prefer `NTH_BIN`,
+/// then an `nth` sibling of the current executable. Never falls back to npm.
+fn nth_installer() -> Result<PathBuf> {
+    if let Some(bin) = std::env::var_os("NTH_BIN").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(bin));
+    }
+    let exe = std::env::current_exe().map_err(|err| {
+        PacoteError::Git(format!("cannot locate nth binary for git prepare: {err}"))
+    })?;
+    let name = exe.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    if name == "nth" || name == "nth.exe" {
+        return Ok(exe);
+    }
+    let sibling = exe.with_file_name(if cfg!(windows) { "nth.exe" } else { "nth" });
+    if sibling.is_file() {
+        return Ok(sibling);
+    }
+    Err(PacoteError::Git(
+        "git dependency preparation needs the nth binary; set NTH_BIN to its path".to_string(),
+    ))
+}
+
 fn default_npm_cli_config(opts: &Opts) -> Vec<String> {
     let cache_dir = opts
         .cache
@@ -504,7 +526,13 @@ async fn prepare_dir(fetcher: &Fetcher, dir: &Path) -> Result<()> {
     seen.push(&resolved);
     let next_no_prepare = seen.join("\n");
 
-    let npm_bin = fetcher.opts.npm_bin.as_deref().unwrap_or("npm");
+    // Git dependencies with prepare scripts or workspaces need a package
+    // install in the checkout. Run nth itself (never npm). `npm_bin` is kept as
+    // an override, but it must point at an nth-compatible binary.
+    let installer = match fetcher.opts.npm_bin.as_deref() {
+        Some(bin) => PathBuf::from(bin),
+        None => nth_installer()?,
+    };
     let install_cmd = fetcher
         .opts
         .npm_install_cmd
@@ -516,17 +544,10 @@ async fn prepare_dir(fetcher: &Fetcher, dir: &Path) -> Result<()> {
         .clone()
         .unwrap_or_else(|| default_npm_cli_config(&fetcher.opts));
 
-    let mut args = Vec::new();
-    let cmd_program = if npm_bin.ends_with(".js") {
-        args.push(npm_bin.to_string());
-        "node"
-    } else {
-        npm_bin
-    };
-    args.extend(install_cmd);
+    let mut args = install_cmd;
     args.extend(cli_cfg);
 
-    let status = tokio::process::Command::new(cmd_program)
+    let status = tokio::process::Command::new(&installer)
         .args(&args)
         .current_dir(dir)
         .env("_PACOTE_NO_PREPARE_", next_no_prepare)

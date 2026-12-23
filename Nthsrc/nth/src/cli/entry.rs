@@ -27,10 +27,19 @@ pub async fn cli(process: &Process, engines: &ValidateEngines) -> i32 {
 
     log::verbose(vec![
         "cli".to_string(),
-        process.argv.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
+        process
+            .argv
+            .iter()
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
     ]);
-    log::info(vec!["using".to_string(), format!("npm@{}", npm.version())]);
-    log::info(vec!["using".to_string(), format!("node@{}", process.version)]);
+    log::info(vec!["using".to_string(), format!("nth@{}", npm.version())]);
+    log::info(vec![
+        "using".to_string(),
+        format!("node@{}", process.version),
+    ]);
 
     engines.off();
     exit_handler.register_uncaught_handlers();

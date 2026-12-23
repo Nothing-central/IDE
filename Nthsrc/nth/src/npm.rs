@@ -32,8 +32,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// `npm.version` (`package.json` `version`, shared with `validate-engines`).
-pub const VERSION: &str = crate::cli::validate_engines::NPM_VERSION;
+/// The nth release version.
+pub const VERSION: &str = crate::VERSION;
+/// The npm compatibility version mirrored from `cli-latest`.
+pub const NPM_COMPAT_VERSION: &str = crate::NPM_COMPAT_VERSION;
 
 /// An `Error` from the CLI. The JS code carries ad-hoc properties on errors
 /// (`code`, `exitCode`, `suppressError`, `usage`); this is that bag.
@@ -196,7 +198,7 @@ impl Npm {
             loaded: false,
             command: None,
             npm_root,
-            title: "npm".to_string(),
+            title: "nth".to_string(),
         }
     }
 
@@ -262,9 +264,9 @@ impl Npm {
 
         std::env::set_var("COLOR", if self.color() { "1" } else { "0" });
 
-        // npm -v
+        // nth -v
         if value_bool(Some(&self.config.get_in("version", "cli"))) {
-            output::standard(VERSION.to_string());
+            output::standard(crate::version_string());
             self.loaded = true;
             return Ok(LoadResult {
                 exec: false,
@@ -311,7 +313,7 @@ impl Npm {
         let remain = self.config.parsed_argv().to_vec();
         let cooked = self.config.parsed_argv().to_vec();
         let redacted_remain = libnthredact::redact_log_args(&remain);
-        self.title = std::iter::once("npm".to_string())
+        self.title = std::iter::once("nth".to_string())
             .chain(redacted_remain)
             .collect::<Vec<_>>()
             .join(" ")
@@ -366,6 +368,7 @@ impl Npm {
         };
 
         let command: Option<BaseCommand> = match canonical.as_str() {
+            "cache" => Some(crate::commands::cache::COMMAND),
             "config" => Some(crate::commands::config::COMMAND),
             "exec" => Some(crate::commands::exec::COMMAND),
             "install" => Some(crate::commands::install::COMMAND),
@@ -379,8 +382,17 @@ impl Npm {
             return Err(NpmError::coded(
                 format!(
                     "The `{canonical}` command is not ported yet. Ported commands: {}.",
-                    ["config", "exec", "install", "pack", "ping", "prefix", "uninstall"]
-                        .join(", ")
+                    [
+                        "cache",
+                        "config",
+                        "exec",
+                        "install",
+                        "pack",
+                        "ping",
+                        "prefix",
+                        "uninstall"
+                    ]
+                    .join(", ")
                 ),
                 "ENOTPORTED",
             ));
@@ -394,6 +406,7 @@ impl Npm {
         command.validate_cli(&mut self.config)?;
 
         let result = match canonical.as_str() {
+            "cache" => crate::commands::cache::exec(self, args).await,
             "config" => crate::commands::config::exec(self, args).await,
             "exec" => crate::commands::exec::exec(self, args).await,
             "install" => crate::commands::install::exec(self, args).await,
@@ -479,11 +492,12 @@ impl Npm {
         let mut flat = self.config.flat();
         flat.insert(
             "nodeVersion".to_string(),
-            Value::String(
-                libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into()),
-            ),
+            Value::String(libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into())),
         );
-        flat.insert("npmVersion".to_string(), Value::String(VERSION.to_string()));
+        flat.insert(
+            "npmVersion".to_string(),
+            Value::String(NPM_COMPAT_VERSION.to_string()),
+        );
         if let Some(command) = &self.command {
             flat.insert("npmCommand".to_string(), Value::String(command.clone()));
         }

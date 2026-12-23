@@ -6,6 +6,7 @@
 //! ...). `Npm::exec` reports them as `ENOTPORTED` instead of pretending they
 //! ran.
 
+pub mod cache;
 pub mod config;
 pub mod exec;
 pub mod install;

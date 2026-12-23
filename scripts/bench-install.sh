@@ -147,10 +147,8 @@ for scenario in "${SCENARIOS[@]}"; do
       package_json "$scenario" > "$dir/package.json"
       remove_node_modules "$dir"
       remove_lockfiles "$dir"
-      if [ "$manager" = "nth" ]; then
-        rm -rf "$dir/.nth-cache"
-        ln -s "$CACHE/nth" "$dir/.nth-cache"
-      fi
+      # nth uses npm_config_cache="$CACHE/nth" (its own cache root), not
+      # ~/.npm and not a project-local .nth-cache directory.
 
       # Warm the cache and create the lockfile once. Not timed.
       echo "warming $scenario/$mode/$manager ..."

@@ -44,7 +44,11 @@ impl BaseCommand {
             .map(|(alias, _)| *alias)
             .collect();
 
-        let mut lines = vec![self.description.to_string(), String::new(), "Usage:".to_string()];
+        let mut lines = vec![
+            self.description.to_string(),
+            String::new(),
+            "Usage:".to_string(),
+        ];
         for u in self.usage {
             let line = format!("nth {} {}", self.name, u);
             lines.push(line.trim_end().to_string());
@@ -98,14 +102,18 @@ impl BaseCommand {
                     };
                     log::warn(vec![
                         format!(
-                            "Unknown {} config {display}. This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
+                            "Unknown {} config {display}. This will stop working in the next major version of nth. See `nth help npmrc` for supported config options.",
                             u.where_
                         ),
                     ]);
                 }
             }
 
-            let error_file_unknowns = if strict_npmrc { &file_unknowns } else { &Vec::new() };
+            let error_file_unknowns = if strict_npmrc {
+                &file_unknowns
+            } else {
+                &Vec::new()
+            };
             if !cli_unknowns.is_empty() || !error_file_unknowns.is_empty() {
                 let mut sections: Vec<String> = Vec::new();
                 if !cli_unknowns.is_empty() {
@@ -119,15 +127,19 @@ impl BaseCommand {
                             None => sections.push(format!("  - --{}", u.key)),
                         }
                     }
-                    sections.push("Run `npm help config` for supported options.".to_string());
+                    sections.push("Run `nth help config` for supported options.".to_string());
                 }
                 if !error_file_unknowns.is_empty() {
                     if !sections.is_empty() {
                         sections.push(String::new());
                     }
                     sections.push(format!(
-                        "Unknown npm configuration key{}:",
-                        if error_file_unknowns.len() > 1 { "s" } else { "" }
+                        "Unknown nth configuration key{}:",
+                        if error_file_unknowns.len() > 1 {
+                            "s"
+                        } else {
+                            ""
+                        }
                     ));
                     for u in error_file_unknowns {
                         let display = match &u.base_key {
@@ -140,9 +152,7 @@ impl BaseCommand {
                             u.source.clone().unwrap_or_default()
                         ));
                     }
-                    sections.push(
-                        "See `npm help npmrc` for supported config options.".to_string(),
-                    );
+                    sections.push("See `nth help npmrc` for supported config options.".to_string());
                 }
                 return Err(NpmError::new(
                     sections.join("\n"),

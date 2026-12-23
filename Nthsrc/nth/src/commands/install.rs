@@ -163,7 +163,7 @@ pub async fn exec(npm: &mut Npm, args: &[String]) -> Result<(), NpmError> {
     let node_version = libnthinstallchecks::node_version();
     let npm_version = node_version
         .as_ref()
-        .map(|_| format!("v{}", crate::npm::VERSION));
+        .map(|_| format!("v{}", crate::NPM_COMPAT_VERSION));
     let pacote_options = PacoteOpts {
         node_version,
         npm_version,

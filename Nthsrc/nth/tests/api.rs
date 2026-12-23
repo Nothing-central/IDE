@@ -26,9 +26,7 @@ fn write_named_package(dir: &Path, name: &str, version: &str) -> PathBuf {
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(
         pkg.join("package.json"),
-        format!(
-            r#"{{"name":"{name}","version":"{version}","bin":{{"local-cli":"cli.js"}}}}"#
-        ),
+        format!(r#"{{"name":"{name}","version":"{version}","bin":{{"local-cli":"cli.js"}}}}"#),
     )
     .unwrap();
     std::fs::write(pkg.join("index.js"), "module.exports = 1\n").unwrap();
@@ -57,12 +55,23 @@ fn request(specs: &[String]) -> InstallRequest {
 }
 
 #[test]
-fn version_is_the_ported_npm_version() {
+fn version_is_the_nth_version() {
     let dir = tempfile::tempdir().unwrap();
     let nth = Nth::new(dir.path());
     let version = nth.version();
-    assert_eq!(version.split('.').count(), 3, "version {version} is not semver");
-    assert_eq!(version, nth::npm::VERSION);
+    assert_eq!(
+        version.split('.').count(),
+        3,
+        "version {version} is not semver"
+    );
+    assert_eq!(version, nth::VERSION);
+    assert_eq!(version, "0.3.0");
+    assert_eq!(nth::NPM_COMPAT_VERSION, "12.2.3");
+    assert_eq!(nth::NPM_COMPAT_VERSION, nth::npm::NPM_COMPAT_VERSION);
+    assert_eq!(nth::VERSION, libnthconfig::NTH_VERSION);
+    assert_eq!(nth::NPM_COMPAT_VERSION, libnthconfig::NPM_COMPAT_VERSION);
+    assert_eq!(nth::VERSION, libnthfetch::NTH_VERSION);
+    assert_eq!(nth::NPM_COMPAT_VERSION, libnthfetch::NPM_COMPAT_VERSION);
 }
 
 #[test]
@@ -291,7 +300,9 @@ fn parity_install(project: &Path, tarball: &Path) -> Option<Value> {
             Err(error) => last_error = error.to_string(),
         }
     }
-    eprintln!("skipping npm parity: no usable npm CLI: {last_error}");
+    eprintln!(
+        "skipping npm parity: no usable npm CLI (set NTH_NPM_CLI_DIR or put npm on PATH): {last_error}"
+    );
     None
 }
 
@@ -449,7 +460,9 @@ fn parity_save_dev_matches_npm() {
         }
     }
     if !ran {
-        eprintln!("skipping npm parity: no usable npm CLI: {last_error}");
+        eprintln!(
+            "skipping npm parity: no usable npm CLI (set NTH_NPM_CLI_DIR or put npm on PATH): {last_error}"
+        );
         return;
     }
     let theirs_manifest = read_json(&npm_project.join("package.json"));

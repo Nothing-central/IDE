@@ -871,7 +871,7 @@ fn set_git_attrs(res: &mut Spec, committish: Option<&str>) -> Result<(), NpaErro
             continue;
         }
         // FLAG: proc-log warn — proc-log is not ported.
-        eprintln!("warn npm-package-arg ignoring unknown key \"{name}\"");
+        eprintln!("warn nth-package-arg ignoring unknown key \"{name}\"");
     }
 
     Ok(())

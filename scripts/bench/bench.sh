@@ -240,8 +240,15 @@ echo "nth config get cache: $NTH_CACHE"
 if [[ -n "$NPM_BIN" ]]; then
   NPM_CACHE="$(env -i PATH="$PATH" HOME="$CHECK_HOME" XDG_CACHE_HOME="$CHECK_HOME/.cache" XDG_DATA_HOME="$CHECK_HOME/.local/share" "$NPM_BIN" config get cache 2>/dev/null || echo "<error>")"
   echo "npm config get cache: $NPM_CACHE"
+  EXPECTED_NTH_CACHE="$CHECK_HOME/.cache/nth"
+  if [[ "$NTH_CACHE" == "$EXPECTED_NTH_CACHE" ]]; then
+    echo "OK: nth uses its own cache at \$XDG_CACHE_HOME/nth."
+  else
+    echo "WARN: expected nth cache $EXPECTED_NTH_CACHE, got $NTH_CACHE"
+  fi
   if [[ "$NTH_CACHE" == "$NPM_CACHE" ]]; then
-    echo "NOTE: both report \$HOME/.npm; nth writes cacache directly under \$HOME/.npm/{content-v2,index-v5} while npm writes under \$HOME/.npm/_cacache, and each tool uses a separate fake \$HOME per run."
+    echo "ERROR: nth and npm report the same cache path: $NTH_CACHE" >&2
+    exit 1
   else
     echo "OK: nth and npm cache paths differ."
   fi

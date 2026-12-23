@@ -61,7 +61,7 @@ impl Nth {
     pub fn new(dir: impl Into<PathBuf>) -> Nth;
     pub fn with_pacote_options(self, options: PacoteOpts) -> Nth;
     pub fn dir(&self) -> &Path;
-    pub fn version(&self) -> &'static str;                     // npm version ported
+    pub fn version(&self) -> &'static str;                     // nth version (0.3.0)
     pub async fn install(&self, request: &InstallRequest) -> Result<InstallReport, ApiError>;
     pub fn install_blocking(&self, request: &InstallRequest) -> Result<InstallReport, ApiError>;
     pub async fn uninstall(&self, request: &UninstallRequest) -> Result<InstallReport, ApiError>;
@@ -69,7 +69,8 @@ impl Nth {
 }
 ```
 
-- `new` defaults: public npm registry, cache in `<dir>/.nth-cache`.
+- `new` defaults: public npm registry, cache in `<dir>/.nth-cache`. The CLI
+  default cache is `$XDG_CACHE_HOME/nth` or `~/.cache/nth` (see README).
 - `with_pacote_options` replaces cache, registry, proxy and auth settings.
   The request still controls `ignore_scripts` and `foreground_scripts`.
 - `install` calls `reify` on the project tree. It creates `node_modules`,

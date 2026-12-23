@@ -115,12 +115,15 @@ impl ExitHandler {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default(),
         ]);
-        log::verbose(vec!["os".to_string(), format!("{} {}", os_type(), os_release())]);
+        log::verbose(vec![
+            "os".to_string(),
+            format!("{} {}", os_type(), os_release()),
+        ]);
         log::verbose(vec![
             "node".to_string(),
             libnthinstallchecks::node_version().unwrap_or_else(|| "v0.0.0".into()),
         ]);
-        log::verbose(vec!["npm ".to_string(), format!("v{}", npm.version())]);
+        log::verbose(vec!["nth ".to_string(), format!("v{}", npm.version())]);
 
         if let Some(message) = npm.update_notification.clone() {
             let mut meta = Meta::default();
@@ -129,14 +132,13 @@ impl ExitHandler {
         }
 
         if !self.exited {
-            log::error(vec![String::new(), "Exit handler never called!".to_string()]);
             log::error(vec![
                 String::new(),
-                "This is an error with npm itself. Please report this error at:".to_string(),
+                "Exit handler never called!".to_string(),
             ]);
             log::error(vec![
                 String::new(),
-                "  <https://github.com/npm/cli/issues>".to_string(),
+                "This is an error with nth itself. Please report this error to the nth maintainers.".to_string(),
             ]);
             if npm.silent() {
                 output::error(String::new());
@@ -167,8 +169,8 @@ impl ExitHandler {
         if !self.no_npm_error {
             self.no_npm_error = true;
             self.log_console_error(&match err {
-                Some(err) => format!("Exit prior to setting npm in exit handler\n{err}"),
-                None => "Exit prior to setting npm in exit handler".to_string(),
+                Some(err) => format!("Exit prior to setting nth in exit handler\n{err}"),
+                None => "Exit prior to setting nth in exit handler".to_string(),
             });
         }
         true

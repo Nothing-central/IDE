@@ -30,6 +30,7 @@
 pub mod auth;
 pub mod check_response;
 pub mod default_opts;
+pub use default_opts::{NPM_COMPAT_VERSION, NTH_VERSION};
 pub mod errors;
 pub mod json_stream;
 
@@ -431,18 +432,15 @@ struct ClientKey {
 }
 
 fn shared_client(opts: &FetchOpts, auth: &Auth) -> Result<reqwest::Client, FetchError> {
-    let proxy = opts
-        .https_proxy
-        .as_ref()
-        .or(opts.proxy.as_ref())
-        .cloned();
+    let proxy = opts.https_proxy.as_ref().or(opts.proxy.as_ref()).cloned();
     let identity = match (&auth.cert, &auth.key) {
         (Some(cert), Some(key)) => Some(format!("{cert}\n{key}")),
         _ => None,
     };
-    let class = u8::from(opts.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("pacote-req-type") && value == "tarball"
-    }));
+    let class =
+        u8::from(opts.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("pacote-req-type") && value == "tarball"
+        }));
     let key = ClientKey {
         strict_ssl: opts.strict_ssl,
         proxy,
@@ -450,9 +448,8 @@ fn shared_client(opts: &FetchOpts, auth: &Auth) -> Result<reqwest::Client, Fetch
         identity,
         class,
     };
-    static CLIENTS: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<ClientKey, reqwest::Client>>,
-    > = std::sync::OnceLock::new();
+    static CLIENTS: std::sync::OnceLock<std::sync::Mutex<HashMap<ClientKey, reqwest::Client>>> =
+        std::sync::OnceLock::new();
     let clients = CLIENTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Ok(map) = clients.lock() {
         if let Some(client) = map.get(&key) {
@@ -522,8 +519,9 @@ pub async fn reg_fetch(uri: &str, opts: &FetchOpts) -> Result<RegistryResponse, 
     let mut body = opts.body.clone();
     if opts.gzip && !matches!(body, FetchBody::None) {
         let raw = match &body {
-            FetchBody::Json(value) => serde_json::to_vec(value)
-                .map_err(|e| FetchError::Json(e.to_string()))?,
+            FetchBody::Json(value) => {
+                serde_json::to_vec(value).map_err(|e| FetchError::Json(e.to_string()))?
+            }
             FetchBody::Text(text) => text.clone().into_bytes(),
             FetchBody::Bytes(bytes) => bytes.clone(),
             FetchBody::None => Vec::new(),
@@ -627,9 +625,10 @@ pub async fn reg_fetch(uri: &str, opts: &FetchOpts) -> Result<RegistryResponse, 
                 Some(clone) => {
                     let request = clone;
                     match request.send().await {
-                        Ok(resp) if resp.status().is_server_error()
-                            || resp.status().as_u16() == 429
-                            || resp.status().as_u16() == 408 =>
+                        Ok(resp)
+                            if resp.status().is_server_error()
+                                || resp.status().as_u16() == 429
+                                || resp.status().as_u16() == 408 =>
                         {
                             if retry_attempt < attempt_opts.retries {
                                 let wait = retry_wait(&attempt_opts, retry_attempt);

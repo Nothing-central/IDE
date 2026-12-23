@@ -37,6 +37,11 @@
 //!   IO here is blocking, so the port is synchronous. The method names and the
 //!   load order are unchanged.
 
+/// The nth release version (must match `nth/Cargo.toml`).
+pub const NTH_VERSION: &str = "0.3.0";
+/// The npm release whose behavior this port follows (`cli-latest` package version).
+pub const NPM_COMPAT_VERSION: &str = "12.2.3";
+
 pub mod definitions;
 pub mod env_replace;
 pub mod errors;

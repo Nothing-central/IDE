@@ -134,7 +134,7 @@ pub fn report(expl: &Value, chalk: &Chalk, no_color_chalk: &Chalk) -> Report {
     Report {
         explanation: format!("{}\n\n{fix}", explain(expl, chalk, 4)),
         file: format!(
-            "# npm resolution error report\n\n{}\n\n{fix}",
+            "# nth resolution error report\n\n{}\n\n{fix}",
             explain(expl, no_color_chalk, i64::MAX)
         ),
     }

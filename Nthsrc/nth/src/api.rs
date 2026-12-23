@@ -27,8 +27,10 @@ use std::path::{Path, PathBuf};
 /// Re-export of the ported arborist crates, for callers that need the tree.
 pub use libntharborist as arborist;
 
-/// The npm version this port follows (`package.json` `version` of npm).
-pub const VERSION: &str = crate::npm::VERSION;
+/// The nth release version.
+pub const VERSION: &str = crate::VERSION;
+/// The npm release whose behavior this port follows.
+pub const NPM_COMPAT_VERSION: &str = crate::NPM_COMPAT_VERSION;
 
 /// A project directory that `nth` operates on.
 ///
@@ -48,7 +50,7 @@ impl Nth {
         let node_version = libnthinstallchecks::node_version();
         let npm_version = node_version
             .as_ref()
-            .map(|_| format!("v{}", VERSION));
+            .map(|_| format!("v{}", NPM_COMPAT_VERSION));
         Nth {
             pacote: PacoteOpts {
                 cache: dir.join(".nth-cache"),
@@ -76,7 +78,7 @@ impl Nth {
         &self.dir
     }
 
-    /// The npm version this port follows.
+    /// The nth release version.
     pub fn version(&self) -> &'static str {
         VERSION
     }
@@ -139,10 +141,7 @@ impl Nth {
 
     /// Blocking form of [`Nth::install`]. Builds a Tokio runtime, so it must not
     /// be called from inside an async task; use [`Nth::install`] there.
-    pub fn install_blocking(
-        &self,
-        request: &InstallRequest,
-    ) -> Result<InstallReport, ApiError> {
+    pub fn install_blocking(&self, request: &InstallRequest) -> Result<InstallReport, ApiError> {
         if tokio::runtime::Handle::try_current().is_ok() {
             return Err(ApiError::Runtime(
                 "install_blocking cannot run inside an async runtime; await install() instead"
@@ -160,10 +159,7 @@ impl Nth {
     ///
     /// Each name is removed from every dependency type in `package.json` (when
     /// `save` is true), from `package-lock.json`, and from `node_modules`.
-    pub async fn uninstall(
-        &self,
-        request: &UninstallRequest,
-    ) -> Result<InstallReport, ApiError> {
+    pub async fn uninstall(&self, request: &UninstallRequest) -> Result<InstallReport, ApiError> {
         if request.names.is_empty() {
             return Err(ApiError::Spec(
                 "Must provide a package name to remove".to_string(),
