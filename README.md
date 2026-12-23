@@ -1,29 +1,32 @@
 # Nothing Suite IDE
 
-Rust desktop IDE workspace for the Nothing Suite. The current repository also
-contains the `nth` Rust package manager and the supplied npm CLI source tree.
-
-## Android devices
-
-Android device discovery, logcat, and deployment use the installed Android
-Debug Bridge (`adb`). IDE ide does not create, launch, or manage emulators.
+Nothing IDE (`nth-ide`) is a Rust desktop IDE for web, Rust and Android
+projects. It embeds a slim `nth` package manager (no JavaScript runtime
+needed for installs) and uses the installed `git` CLI for version control.
 
 ## Project layout
 
-- `ide/` — desktop application crate and UI modules
-- `nothing-pm-main/nothing-pm-main/` — `nth` source and its Rust build
-- `cli-latest/cli-latest/` — npm CLI source supplied as a reference
-- `tools/python/` — location for a locally downloaded Python package manager
+- `ide/` — the desktop application crate (`nth-ide`), templates, tests
+- `Nthsrc/` — the `nth` package manager and its `libnth*` crates
+- `cli-latest/` — npm CLI source supplied as a reference (read-only)
+- `docs/` — `RELEASING.md`
+- `scripts/` — packaging scripts (`package-linux.sh`, `package-windows.ps1`)
+- `nothing-pm-main/`, `vscode/` — older material, not part of the IDE build
 
 ## Build
 
 ```sh
-cargo check --manifest-path ide/Cargo.toml
-cargo build --manifest-path nothing-pm-main/nothing-pm-main/Cargo.toml --release
+cargo build --manifest-path ide/Cargo.toml --release --locked
+./ide/target/release/nth-ide --self-test
+cargo build --manifest-path Nthsrc/Cargo.toml --release
 ```
 
-See `tools/python/README.md` for the recommended Python package manager.
+See `ide/README.md` for features, settings and tests.
+See `ide/NTH_INTEGRATION.md` for how `nth` is embedded, `ide/TEST_REPORT.md`
+for earlier test results, `ide/MANUAL_TEST.md` for the click-through test
+plan, and `docs/RELEASING.md` for how releases are built.
 
-See `ide/NTH_INTEGRATION.md` for how the `nth` package manager is embedded in
-the IDE and what is working and not. See `ide/TEST_REPORT.md` for the Next.js,
-ESLint, and preview test results.
+## Android devices
+
+Android device discovery, logcat, and deployment use the installed Android
+Debug Bridge (`adb`). The IDE does not create, launch, or manage emulators.

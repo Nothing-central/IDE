@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nothing IDE
+Comment=Nothing Suite IDE with the embedded nth package manager
+Exec=nth-ide %F
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=nth-ide

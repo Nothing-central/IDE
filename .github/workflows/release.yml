@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            artifact: nth-ide-linux-x86_64
+          - os: windows-latest
+            artifact: nth-ide-windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
+            libfontconfig1-dev
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ide/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('ide/Cargo.lock', 'Nthsrc/Cargo.lock') }}
+
+      - name: Build release IDE
+        run: cargo build --manifest-path ide/Cargo.toml --release --locked
+
+      - name: Self-test (no GUI)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./ide/target/release/nth-ide.exe --self-test
+            ./ide/target/release/nth-ide.exe --version
+          else
+            ./ide/target/release/nth-ide --self-test
+            ./ide/target/release/nth-ide --version
+          fi
+
+      - name: Test IDE workspace
+        run: cargo test --manifest-path ide/Cargo.toml --locked
+
+      - name: Test nth workspace (default features)
+        run: cargo test --manifest-path Nthsrc/Cargo.toml --workspace --locked
+
+      - name: Check nth without CLI features
+        run: cargo check --manifest-path Nthsrc/Cargo.toml -p nth --no-default-features --locked
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/package-linux.sh
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS*
+
+  release:
+    name: Draft pre-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft pre-release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --draft \
+            --prerelease \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS*
